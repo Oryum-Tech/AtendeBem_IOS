@@ -45,6 +45,39 @@ final class AtendeBemUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectRegistrationDoesNotRequireTheIntroductionOrCreateAnAccount() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR"]
+        app.launch()
+        guard app.textFields["login.email"].waitForExistence(timeout: 10) else {
+            throw XCTSkip("Requer aparelho de homologação sem login; a sessão existente é preservada.")
+        }
+        let createAccount = app.buttons["login.createAccount"]
+        for _ in 0..<6 {
+            if createAccount.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(createAccount.isHittable)
+        createAccount.tap()
+        XCTAssertTrue(app.navigationBars["Criar conta"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Conheça o AtendeBem"].exists)
+        XCTAssertTrue(app.textFields["registration.clinicName"].waitForExistence(timeout: 10))
+        let terms = app.buttons["registration.terms"]
+        for _ in 0..<8 {
+            if terms.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(terms.exists)
+        XCTAssertEqual(terms.value as? String, "Não marcado")
+        let submit = app.buttons["registration.submit"]
+        for _ in 0..<4 {
+            if submit.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertFalse(submit.isEnabled, "Abrir o cadastro não aceita termos nem submete dados.")
+    }
+
+    @MainActor
     func testRegistrationAccessibleBeforeAuthenticationWithoutCreatingAnAccount() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR"]

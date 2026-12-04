@@ -51,6 +51,9 @@ public struct RegistrationRequest: Encodable, Sendable, CustomStringConvertible,
     private let responsavel: Responsible
     private let planoId: String?
     private let origem = "ios"
+    // Fixed operational platform, not campaign attribution or a device/user ID.
+    // The identity service must accept and forward this field before release.
+    private let plataformaCadastro = "ios"
     public var planID: String? { planoId }
     public var description: String { "RegistrationRequest(redacted)" }
     public var debugDescription: String { description }
@@ -99,8 +102,12 @@ public struct RegistrationPlan: Decodable, Sendable, Identifiable, Equatable {
     public let semCartao: Bool
     public let recursos: [String]
 
-    /// The public catalog owns the duration; never infer fourteen days from a
-    /// successful onboarding response, which carries no trial dates.
+    /// Only the public catalog grants a free registration offer. Its duration
+    /// may change without a client release; never substitute a marketing value.
+    public var isAvailableForFreeRegistration: Bool { trialDias > 0 && semCartao }
+
+    /// The onboarding receipt carries no trial dates. Display the exact duration
+    /// confirmed by the catalog, including during a coordinated offer rollout.
     public var trialDescription: String {
         if trialDias <= 0 { return "Consulte as condições deste plano." }
         return "\(trialDias) dias para experimentar" + (semCartao ? ", sem cartão." : ".")

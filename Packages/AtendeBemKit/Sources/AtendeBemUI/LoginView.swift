@@ -101,14 +101,20 @@ struct LoginView: View {
                 }
             }
             if ticket == nil {
-                Section {
-                    NavigationLink { WelcomeView() } label: {
+                Section("Ainda não tem conta?") {
+                    NavigationLink { RegistrationView() } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Não tem conta? Conheça o AtendeBem")
+                            Text("Criar minha conta")
                                 .font(.subheadline.weight(.semibold))
                             RegistrationOfferLabel()
                                 .font(.footnote).foregroundStyle(.secondary)
                         }.padding(.vertical, 5)
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("login.createAccount")
+                    NavigationLink { WelcomeView() } label: {
+                        Text("Conhecer os recursos do AtendeBem")
+                            .frame(minHeight: 44)
                     }
                     .disabled(isWorking)
                     .accessibilityIdentifier("login.discoverAtendeBem")
