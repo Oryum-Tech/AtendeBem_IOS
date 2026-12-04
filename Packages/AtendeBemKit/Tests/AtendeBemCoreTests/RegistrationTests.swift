@@ -29,8 +29,9 @@ private func registrationResponse(userID: String = "user-test", clinicID: String
         #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
         let bytes = try #require(request.httpBody)
         let body = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        #expect(Set(body.keys) == ["clinica", "responsavel", "planoId", "origem"])
+        #expect(Set(body.keys) == ["clinica", "responsavel", "planoId", "origem", "plataformaCadastro"])
         #expect(body["origem"] as? String == "ios")
+        #expect(body["plataformaCadastro"] as? String == "ios")
         #expect(body["planoId"] as? String == "plan-test")
         let clinic = try #require(body["clinica"] as? [String: String])
         #expect(clinic == ["nome": "Clínica fictícia"])
@@ -155,6 +156,22 @@ func registrationDoesNotTrustMismatchedOrMalformedSuccess(kind: String) async th
     #expect(plans[0].trialDescription == "14 dias para experimentar, sem cartão.")
     #expect(plans[1].trialDescription == "7 dias para experimentar.")
     #expect(await client.state == .ready)
+}
+
+@Test(arguments: [0, 7, 14, 30], [false, true])
+func freeRegistrationUsesTheCatalogWithoutInventingADuration(days: Int, noCard: Bool) throws {
+    let payload: [String: Any] = [
+        "id": "synthetic-plan", "nome": "Plano fictício", "trialDias": days,
+        "semCartao": noCard, "recursos": []
+    ]
+    let bytes = try JSONSerialization.data(withJSONObject: payload)
+    let plan = try JSONDecoder().decode(RegistrationPlan.self, from: bytes)
+    #expect(plan.isAvailableForFreeRegistration == (days > 0 && noCard))
+    if days > 0 {
+        #expect(plan.trialDescription == "\(days) dias para experimentar" + (noCard ? ", sem cartão." : "."))
+    } else {
+        #expect(plan.trialDescription == "Consulte as condições deste plano.")
+    }
 }
 
 @Test(arguments: [#"[{"id":"p","nome":"P","trialDias":-1,"semCartao":true,"recursos":[]}]"#,

@@ -30,7 +30,7 @@ struct RegistrationView: View {
         var id: String { rawValue }
     }
 
-    private var trialPlans: [RegistrationPlan] { plans.filter { $0.trialDias >= 14 && $0.semCartao } }
+    private var trialPlans: [RegistrationPlan] { plans.filter { $0.isAvailableForFreeRegistration } }
     private var selectedPlan: RegistrationPlan? { trialPlans.first { $0.id == selectedPlanID } }
     private var canSubmit: Bool {
         submissionState == .ready && selectedPlan != nil && acceptedTerms && !loadingPlans
@@ -200,7 +200,7 @@ struct RegistrationView: View {
                     .foregroundStyle(.secondary)
                 Button("Consultar novamente") { Task { await loadPlans() } }.frame(minHeight: 44)
             } else if trialPlans.isEmpty {
-                Text("Não foi possível confirmar uma oferta de pelo menos 14 dias sem cartão. O cadastro gratuito fica disponível quando essa condição for confirmada pelo serviço.")
+                Text("Nenhum período gratuito sem cartão foi confirmado para cadastro neste momento. Atualize as condições para tentar novamente. Se você já tem uma conta, use Entrar.")
                     .foregroundStyle(.secondary)
                 Button("Atualizar condições") { Task { await loadPlans() } }.frame(minHeight: 44)
             } else {

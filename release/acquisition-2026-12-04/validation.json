@@ -1,0 +1,11 @@
+{
+  "apple_candidate_limits": "passed",
+  "android_candidate_limits": "passed",
+  "apple_keyword_bytes": 82,
+  "native_swift_tests": "not_run_swift_and_xcode_unavailable",
+  "ios_compile": "not_run_macos_required",
+  "iap_sandbox": "not_run_no_transaction",
+  "android_binary": "not_mapped_to_source",
+  "deployed": false,
+  "published": false
+}
