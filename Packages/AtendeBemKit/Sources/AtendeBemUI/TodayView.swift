@@ -39,13 +39,13 @@ struct TodayView: View {
             Section {
                 HomeContextHeader(name: app.user?.nome, clinicName: app.clinicName, date: currentDate)
             }
+            if showsAgenda { nextAppointment }
             if preferences.homeWidgets.contains(.clinicalShortcuts), !visibleActions.isEmpty {
                 Section("O que você precisa fazer?") {
                     HomeActionGrid(actions: visibleActions, selectedAction: $selectedAction)
                 }
             }
             consultationContinuations
-            if showsAgenda { nextAppointment }
             if app.user?.containsAnyRole(["recepcao"]) == true { receptionActions }
             if app.user?.canUseLARI == true {
                 Section {
@@ -55,7 +55,6 @@ struct TodayView: View {
                 }
             }
             if app.user?.canReadFinancialReports == true { managementActions }
-            if showsAgenda { agendaPreview }
             if canReadAgenda && preferences.homeWidgets.contains(.waitingQueue) {
                 OperationalQueueSections(day: day, refreshTrigger: queueRefresh).id(app.contextID)
             }
@@ -216,22 +215,7 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder private var agendaPreview: some View {
-        if let snapshot = visibleAgenda, let overview, !overview.previewAppointments.isEmpty {
-            Section {
-                ForEach(overview.previewAppointments) { appointment in
-                    NavigationLink { appointmentDetail(appointment, snapshot: snapshot) } label: {
-                        AgendaAppointmentRow(appointment: appointment, patientName: snapshot.patientNames[appointment.pacienteId])
-                    }
-                }
-                if overview.hasMoreAppointments {
-                    NavigationLink { AgendaView() } label: {
-                        Label("Ver os demais agendamentos", systemImage: "calendar")
-                    }
-                }
-            } header: { Text(overview.nextAppointment == nil ? "Agenda de hoje" : "Mais na agenda de hoje") }
-        }
-    }
+
 
     private func appointmentDetail(_ appointment: Appointment, snapshot: AgendaSnapshot) -> some View {
         AppointmentDetailView(id: appointment.id, patientName: snapshot.patientNames[appointment.pacienteId],
