@@ -110,6 +110,27 @@ final class AtendeBemUITests: XCTestCase {
     }
 
     @MainActor
+    func testHomeKeepsNextAppointmentAndOpensTheFullAgenda() throws {
+        guard ProcessInfo.processInfo.environment["ATENDEBEM_UI_SYNTHETIC"] == "1" else {
+            throw XCTSkip("Requer homologação isolada, com dois agendamentos sintéticos no dia.")
+        }
+        let app = XCUIApplication()
+        app.launch()
+        let home = app.tabBars.buttons["Hoje"]
+        XCTAssertTrue(home.waitForExistence(timeout: 10))
+        home.tap()
+        let next = app.descendants(matching: .any).matching(identifier: "home.nextAppointment").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Mais na agenda de hoje"].exists)
+        XCTAssertFalse(app.staticTexts["Agenda de hoje"].exists)
+        let fullAgenda = app.buttons["home.fullAgenda"]
+        for _ in 0..<4 where !fullAgenda.isHittable { app.swipeUp() }
+        XCTAssertTrue(fullAgenda.isHittable)
+        fullAgenda.tap()
+        XCTAssertTrue(app.navigationBars["Agenda"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testAgendaDayAndListHaveDifferentPresentations() throws {
         let app = XCUIApplication()
         app.launch()
