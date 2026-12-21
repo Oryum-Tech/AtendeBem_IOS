@@ -1,4 +1,5 @@
 import AtendeBemCore
+import Foundation
 import SwiftUI
 
 struct ClinicalActionsLoader: View {
@@ -90,12 +91,91 @@ struct PrescriptionForm: View {
     @State private var createdDocument: ClinicalDocumentSnapshot?
     @State private var createdReview: DocumentReview?
     @State private var outcome = WriteOutcome.ready
+    @State private var reviewedAllergies = false
+    @State private var selectedPresentation: MedicineMatch?
+    @State private var historical = RemoteResource<[Prescription]>()
+    @State private var originID: String?
+    @State private var draftID = UUID()
+    @State private var draftURL: URL?
+    @State private var draftReady = false
+    @State private var savedAt: Date?
+    @State private var draftError: String?
+    @State private var pendingSubmission = false
+    @State private var unitDose = ""
+    @State private var administrations = ""
+    @State private var durationDays = ""
+    private var allergyReady: Bool {
+        allergies.value != nil && allergies.error == nil && !allergies.isLoading &&
+        ((allergies.value ?? []).isEmpty || reviewedAllergies)
+    }
+    private var lastPrescription: Prescription? {
+        historical.value?.filter { $0.status != "cancelada" && $0.assinada == true && $0.pacienteId == patient.id }
+            .compactMap { rx -> (Prescription, Date)? in
+                guard let date = rx.emitidaEm.flatMap(ClinicClock.parseInstant) else { return nil }
+                return (rx, date)
+            }.sorted { $0.1 > $1.1 }.first?.0
+    }
+    private var presentationMatches: Bool { selectedPresentation?.nomeProduto == medicine }
+    private var discrete: Bool {
+        guard presentationMatches, let form = selectedPresentation?.formaFarmaceutica?.lowercased() else { return false }
+        return form.contains("comprimido") || form.contains("cápsula") || form.contains("capsula")
+    }
+    private var calculated: Int? {
+        guard discrete, let dose = Int(unitDose), let times = Int(administrations), let days = Int(durationDays) else { return nil }
+        return PrescriptionQuantity.total(unitsPerAdministration: dose, administrationsPerDay: times, days: days)
+    }
+    private var draft: LocalPrescriptionDraft {
+        .init(id: draftID, type: type, items: items, medicine: medicine, dosage: dosage, quantity: quantity, guidance: guidance,
+              originID: originID, presentation: selectedPresentation, unitDose: unitDose, administrations: administrations, durationDays: durationDays, pendingSubmission: pendingSubmission, savedAt: .now)
+    }
+    private var editKey: Data? {
+        var value = draft; value.savedAt = .distantPast
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(value)
+    }
+    private var conflicting: Bool {
+        let names = items.map(\.medicamento) + [medicine, selectedPresentation?.principioAtivo ?? ""]
+        return (allergies.value ?? []).contains { allergy in
+            let substance = allergy.substancia.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !substance.isEmpty && names.contains(where: { !$0.isEmpty && $0.localizedCaseInsensitiveContains(substance) })
+        }
+    }
+    private var conflictCleared: Bool { !conflicting || allergyJustification.trimmingCharacters(in: .whitespacesAndNewlines).count >= 10 }
 
     var body: some View {
         Form {
-            Section("Paciente") { Text(patient.nome) }
+            Section("Paciente") { Text(patient.nome).font(.headline) }
+            Section("Alergias") {
+                if allergies.isLoading { ProgressView("Conferindo alergias…") }
+                if let error = allergies.error { Text(error).foregroundStyle(.red); Button("Atualizar alergias") { Task { await loadAllergies() } } }
+                if let recorded = allergies.value {
+                    if recorded.isEmpty { Text("Nenhuma alergia registrada").foregroundStyle(.secondary) }
+                    ForEach(Array(recorded.enumerated()), id: \.offset) { _, allergy in
+                        Label(allergy.substancia + " · " + allergy.severidade, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    }
+                    if !recorded.isEmpty {
+                        Toggle("Conferi as alergias registradas", isOn: $reviewedAllergies)
+                        if conflicting { Label("Possível conflito. Revise antes de continuar.", systemImage: "exclamationmark.octagon").foregroundStyle(.red) }
+                        TextField("Justificativa clínica, se aplicável", text: $allergyJustification, axis: .vertical)
+                    }
+                }
+            }
+            if let last = lastPrescription, let date = last.emitidaEm.flatMap(ClinicClock.parseInstant), items.isEmpty, medicine.isEmpty {
+                Section {
+                    Button("Repetir receita de " + date.formatted(.dateTime.day().month().year())) {
+                        items = last.itens; type = last.tipo; guidance = last.orientacoes ?? ""; originID = last.id
+                        reviewedAllergies = false; allergyJustification = ""
+                    }.disabled(!allergyReady || !outcome.canSubmit)
+                }
+            }
+            if let savedAt { Label("Rascunho neste aparelho às " + ClinicClock.time(savedAt), systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary) }
+            if let draftError { Text(draftError).foregroundStyle(.red) }
+            if pendingSubmission {
+                Label("Criação não conciliada. Confira a fila antes de tentar novamente.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                NavigationLink("Conferir fila") { PrescriptionQueueView() }
+            }
             Section {
-                Button("Escolher modelo de receita") { templateSheet = .choose }.disabled(!outcome.canSubmit)
+                Button("Escolher modelo de receita") { templateSheet = .choose }.disabled(!allergyReady || !outcome.canSubmit)
                 NavigationLink("Ajustar letra das receitas") { PrescriptionSettingsView() }
             }
             Section("Receita") {
@@ -104,11 +184,32 @@ struct PrescriptionForm: View {
                     Text("Controle especial").tag("controle_especial")
                     Text("Antimicrobiano").tag("antimicrobiano")
                 }
-                MedicineLookup(medicine: $medicine)
-                TextField("Posologia", text: $dosage, axis: .vertical)
+                MedicineLookup(medicine: $medicine, onSelect: { selectedPresentation = $0 })
+                if presentationMatches, let item = selectedPresentation {
+                    Text([item.concentracao, item.formaFarmaceutica].compactMap { $0 }.joined(separator: " · ")).font(.caption)
+                }
+                if discrete {
+                    Picker("Unidades por administração", selection: $unitDose) {
+                        Text("Selecionar").tag("")
+                        ForEach(1...4, id: \.self) { Text(String($0)).tag(String($0)) }
+                    }
+                    Picker("Administrações por dia", selection: $administrations) {
+                        Text("Selecionar").tag("")
+                        ForEach(1...6, id: \.self) { Text(String($0)).tag(String($0)) }
+                    }
+                    TextField("Duração em dias", text: $durationDays)
+                    if let calculated {
+                        LabeledContent("Quantidade calculada", value: "\(calculated) unidades")
+                        Button("Usar cálculo") {
+                            dosage = "\(unitDose) unidade(s), \(administrations) vez(es) ao dia, por \(durationDays) dias"
+                            quantity = "\(calculated) unidades"
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                TextField("Posologia completa", text: $dosage, axis: .vertical)
                 TextField("Quantidade", text: $quantity)
                 TextField("Orientações gerais", text: $guidance, axis: .vertical)
-            }
+            }.disabled(!allergyReady || !outcome.canSubmit)
             Section("Itens da receita") {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     VStack(alignment: .leading) {
@@ -123,30 +224,47 @@ struct PrescriptionForm: View {
                 }
                 Button("Adicionar medicamento à receita") {
                     guard let medicine = medicine.trimmedOrNil, let dosage = dosage.trimmedOrNil else { return }
-                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank))
-                    self.medicine = ""; self.dosage = ""; quantity = ""
-                }.disabled(medicine.trimmedOrNil == nil || dosage.trimmedOrNil == nil || !outcome.canSubmit)
-            }
-            if allergies.isLoading { ProgressView("Conferindo alergias…") }
-            if let error = allergies.error { Text(error).foregroundStyle(.red); Button("Atualizar alergias") { Task { await loadAllergies() } } }
-            if !(allergies.value ?? []).isEmpty {
-                Section("Alergias registradas") {
-                    ForEach(Array((allergies.value ?? []).enumerated()), id: \.offset) { _, allergy in
-                        Label(allergy.substancia, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
-                    TextField("Justificativa clínica, se aplicável", text: $allergyJustification, axis: .vertical)
-                }
+                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank,
+                        concentracao: presentationMatches ? selectedPresentation?.concentracao : nil,
+                        formaFarmaceutica: presentationMatches ? selectedPresentation?.formaFarmaceutica : nil,
+                        categoriaRegulatoria: presentationMatches ? selectedPresentation?.categoriaRegulatoria : nil))
+                    self.medicine = ""; self.dosage = ""; quantity = ""; selectedPresentation = nil; unitDose = ""; administrations = ""; durationDays = ""
+                }.disabled(medicine.trimmedOrNil == nil || dosage.trimmedOrNil == nil || !allergyReady || !conflictCleared || !outcome.canSubmit)
             }
             if !items.isEmpty {
                 Section { Button("Salvar itens como modelo") { templateSheet = .save }.disabled(!outcome.canSubmit || items.count > 50 || medicine.trimmedOrNil != nil || dosage.trimmedOrNil != nil) }
             }
-            submissionSection(title: "Salvar rascunho de receita", action: submit)
+            WriteStatus(outcome: outcome, error: error)
+            if let createdDocument {
+                Label("Rascunho criado no servidor", systemImage: "checkmark.circle").foregroundStyle(.green)
+                NavigationLink("Revisar e assinar") { ClinicalDocumentDetailView(patient: patient, kind: createdDocument.kind, documentID: createdDocument.serverID, existingReview: createdReview) }
+            }
         }
         .navigationTitle("Nova receita")
         .inlineTitle()
         .interactiveDismissDisabled(isSaving)
-        .task { await loadAllergies() }
+        .task {
+            restoreDraft()
+            await loadAllergies()
+            await historical.load(app: app) { try await app.api.get(["receitas"], query: [.init(name: "pacienteId", value: patient.id)]) }
+        }
+        .onChange(of: editKey) { _, _ in
+            if draftReady && outcome.canSubmit && !pendingSubmission && createdDocument == nil { _ = persistDraft() }
+        }
+        .onChange(of: medicine) { _, name in
+            if selectedPresentation?.nomeProduto != name { selectedPresentation = nil; unitDose = ""; administrations = ""; durationDays = "" }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if createdDocument == nil {
+                Button { Task { await submit() } } label: {
+                    if isSaving { ProgressView().frame(maxWidth: .infinity) }
+                    else { Text("Salvar e revisar").frame(maxWidth: .infinity) }
+                }.buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(!canSave)
+                    .padding().background(.regularMaterial)
+            }
+        }
+        .disabled(!draftReady)
         .sheet(item: $templateSheet) { sheet in
             NavigationStack {
                 switch sheet {
@@ -170,34 +288,50 @@ struct PrescriptionForm: View {
         }
     }
 
-    @ViewBuilder
-    private func submissionSection(title: String, action: @escaping () async -> Void) -> some View {
-        Section {
-            WriteStatus(outcome: outcome, error: error)
-            if let createdDocument {
-                Label("Rascunho de receita salvo", systemImage: "checkmark.circle").foregroundStyle(.green)
-                NavigationLink("Abrir documento criado") { ClinicalDocumentDetailView(patient: patient, kind: createdDocument.kind, documentID: createdDocument.serverID, existingReview: createdReview) }
+    private var canSave: Bool {
+        draftReady && !pendingSubmission && !items.isEmpty && medicine.trimmedOrNil == nil &&
+        dosage.trimmedOrNil == nil && allergyReady && conflictCleared && !isSaving && outcome.canSubmit
+    }
+
+    private func restoreDraft() {
+        guard !draftReady, let clinic = app.activeClinicID, let user = app.user, user.canPrescribe else { return }
+        do {
+            let url = try ProtectedPrescriptionDraftStore.url(clinic: clinic, author: user.id, patient: patient.id)
+            draftURL = url
+            if let saved = try ProtectedPrescriptionDraftStore.read(url) {
+                draftID = saved.id; type = saved.type; items = saved.items; medicine = saved.medicine
+                dosage = saved.dosage; quantity = saved.quantity; guidance = saved.guidance; originID = saved.originID
+                selectedPresentation = saved.presentation; unitDose = saved.unitDose; administrations = saved.administrations; durationDays = saved.durationDays
+                savedAt = saved.savedAt; pendingSubmission = saved.pendingSubmission
+                if pendingSubmission { outcome = .uncertain }
             }
-            Button { Task { await action() } } label: {
-                if isSaving { ProgressView() } else { Text(title) }
-            }
-            .disabled(items.isEmpty || medicine.trimmedOrNil != nil || dosage.trimmedOrNil != nil || allergies.value == nil || allergies.error != nil || allergies.isLoading || isSaving || !outcome.canSubmit)
-        } footer: {
-            Text("Adicione cada medicamento à lista. Depois de salvar, abra o documento criado para revisar o rascunho, conferir o PDF e solicitar a assinatura.")
-        }
+            draftReady = true
+        } catch { draftError = "Não foi possível acessar o rascunho protegido. Feche e reabra para tentar novamente." }
+    }
+    @discardableResult private func persistDraft() -> Bool {
+        guard let url = draftURL else { return false }
+        do {
+            let value = draft
+            try ProtectedPrescriptionDraftStore.save(value, at: url)
+            savedAt = value.savedAt; draftError = nil
+            return true
+        } catch { draftError = "Rascunho não salvo. Não feche esta tela."; return false }
     }
 
     private func loadAllergies() async {
-        await allergies.load(app: app) { try await app.api.get(["pacientes", patient.id, "alergias"]) }
+        reviewedAllergies = false; allergyJustification = ""
+        await allergies.load(reset: true, app: app) { try await app.api.get(["pacientes", patient.id, "alergias"]) }
     }
 
     private func submit() async {
         guard let user = app.user, user.canPrescribe else { return }
         let professionalID = user.id
-        guard outcome.canSubmit, !isSaving else { return }
+        guard canSave else { return }
         let context = app.contextID
         let apiContext = await app.api.requestContextID()
-        guard context == app.contextID, outcome.canSubmit, !isSaving else { return }
+        guard context == app.contextID, canSave else { return }
+        pendingSubmission = true
+        guard persistDraft() else { pendingSubmission = false; return }
         outcome = .sending
         isSaving = true
         error = nil
@@ -210,7 +344,8 @@ struct PrescriptionForm: View {
                 itens: items,
                 orientacoes: guidance.nilIfBlank,
                 justificativaAlergia: allergyJustification.nilIfBlank,
-                id: UUID().uuidString
+                id: draftID.uuidString,
+                receitaOrigemId: originID
             )
             let result: Prescription = try await app.api.post(["receitas"], body: body, expectedContext: apiContext)
             guard context == app.contextID else { return }
@@ -220,9 +355,15 @@ struct PrescriptionForm: View {
             createdReview = DocumentReview(api: app.api, context: apiContext, kind: .prescription, documentID: result.id, patientID: patient.id, user: user, isContextCurrent: { app.contextID == context }, prescriptionEvidence: evidence)
             createdDocument = document
             outcome = .succeeded
+            pendingSubmission = false; savedAt = nil
+            if let draftURL {
+                do { try ProtectedPrescriptionDraftStore.clear(draftURL) }
+                catch { draftError = "Receita criada no servidor; o rascunho local ainda precisa ser limpo." }
+            }
         } catch {
             guard context == app.contextID else { return }
             outcome = WriteOutcome.afterFailure(error)
+            if outcome.canSubmit { pendingSubmission = false; _ = persistDraft() }
             self.error = message(for: error)
             await app.checkSession(after: error)
         }

@@ -6,6 +6,7 @@ struct PatientsView: View {
     @Environment(AppState.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var search = ""
+    @State private var today = RemoteResource<AgendaSnapshot>()
     @State private var showCreate = false
     @State private var page = 1
     @State private var resource = RemoteResource<PatientPage>()
@@ -24,6 +25,22 @@ struct PatientsView: View {
         Group {
             if app.user?.canReadPatients == true {
                 List {
+                    TextField("Nome ou CPF", text: $search)
+                    if search.isEmpty && filters.activeCount == 0, let snapshot = today.value,
+                       today.error == nil {
+                        let ids = snapshot.appointments.map(\.pacienteId).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                        let known = ids.filter { snapshot.patientNames[$0] != nil }
+                        if !known.isEmpty {
+                            Section("Hoje") {
+                                ForEach(known, id: \.self) { id in
+                                    NavigationLink {
+                                        if let action { ClinicalShortcutDestination(action: action, patientID: id) }
+                                        else { PatientDetailView(id: id) }
+                                    } label: { Text(snapshot.patientNames[id] ?? "Nome indisponível") }
+                                }
+                            }
+                        }
+                    }
                     if filters.activeCount > 0 {
                         Section("Filtros aplicados") {
                             ForEach(filters.summary, id: \.self) { Text($0).font(.subheadline) }
@@ -35,9 +52,6 @@ struct PatientsView: View {
                         if resource.error != nil { Button("Tentar novamente") { Task { await refresh() } } }
                     }
                     if let result = resource.value {
-                        if let action {
-                            Section { Text("Escolha o paciente para \(action.patientPrompt).").foregroundStyle(.secondary) }
-                        }
                         Section("\(result.total) pacientes") {
                             if result.itens.isEmpty {
                                 ContentUnavailableView("Nenhum paciente retornado", systemImage: "person.crop.circle.badge.magnifyingglass", description: Text(filters.activeCount > 0 ? "Ajuste os filtros ou tente outra busca." : "Tente outro nome ou CPF."))
@@ -69,7 +83,10 @@ struct PatientsView: View {
                         }
                     }
                 }
-                .searchable(text: $search, prompt: "Nome ou CPF")
+                .task(id: "\(app.contextID)-\(ClinicClock.day(.now))-\(scenePhase)") {
+                    guard app.user?.canReadAgenda == true, scenePhase == .active else { today.clear(); return }
+                    await today.load(reset: true, app: app) { try await ClinicalService(api: app.api).agenda(day: ClinicClock.day(.now)) }
+                }
                 .onChange(of: search) { _, _ in page = 1; resource.clear() }
                 .onChange(of: page) { _, _ in resource.clear() }
                 .refreshable { await refresh() }
@@ -143,6 +160,37 @@ struct PatientDetailView: View {
                     if patient.rascunho == true { Label("Cadastro em aberto", systemImage: "pencil.circle") }
                 }
                 if app.user?.canReadClinicalData == true {
+                    Section("Alergias e intolerâncias") {
+                        if app.user?.canRecordAllergy == true {
+                            Button("Registrar alergia ou intolerância") { showAllergy = true }
+                        }
+                        if let allergies = patient.alergias {
+                            if allergies.isEmpty {
+                                Text("Nenhuma alergia registrada nesta ficha.").foregroundStyle(.secondary)
+                            }
+                            ForEach(Array(allergies.enumerated()), id: \.offset) { _, allergy in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Label(allergy.substancia, systemImage: allergy.anafilaxia == true ? "exclamationmark.triangle" : "cross.case")
+                                        .font(.headline)
+                                    Text(allergy.tipo == "intolerancia" ? "Intolerância" : "Alergia")
+                                    Text("Severidade: \(allergy.severidade)")
+                                    if allergy.anafilaxia == true { Text("Histórico de anafilaxia").bold().foregroundStyle(.red) }
+                                    Text(allergy.reacao ?? "Reação não informada").foregroundStyle(.secondary)
+                                    if let source = allergy.fonte { Text("Fonte: \(source)").font(.caption).foregroundStyle(.secondary) }
+                                    ClinicalTimestamp(label: "Registrada em", value: allergy.criadoEm)
+                                }.padding(.vertical, 6)
+                            }
+                        } else {
+                            Text("Informação não disponível para esta consulta.").foregroundStyle(.secondary)
+                        }
+                    }
+                    if let conditions = patient.condicoes, !conditions.isEmpty {
+                        Section("Condições registradas") {
+                            ForEach(Array(conditions.enumerated()), id: \.offset) { _, condition in Text(condition) }
+                        }
+                    }
+                }
+                if app.user?.canReadClinicalData == true {
                     Section {
                         NavigationLink {
                             PatientClinicalChartView(patient: patient)
@@ -182,40 +230,11 @@ struct PatientDetailView: View {
                         }.accessibilityIdentifier("patient.examResults")
                     } footer: { Text("Recebimento e anexação de exames conforme seu perfil nesta clínica.") }
                 }
-                Section("Contato") {
+                Section {
+                    DisclosureGroup("Contato") {
                     if let phone = patient.telefone { LabeledContent("Celular", value: phone).textSelection(.enabled) }
                     if let email = patient.email { LabeledContent("E-mail", value: email).textSelection(.enabled) }
                     if patient.telefone == nil && patient.email == nil { Text("Contato não disponível").foregroundStyle(.secondary) }
-                }
-                if app.user?.canReadClinicalData == true {
-                    Section("Alergias e intolerâncias") {
-                        if app.user?.canRecordAllergy == true {
-                            Button("Registrar alergia ou intolerância") { showAllergy = true }
-                        }
-                        if let allergies = patient.alergias {
-                            if allergies.isEmpty {
-                                Text("Nenhuma alergia registrada nesta ficha.").foregroundStyle(.secondary)
-                            }
-                            ForEach(Array(allergies.enumerated()), id: \.offset) { _, allergy in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Label(allergy.substancia, systemImage: allergy.anafilaxia == true ? "exclamationmark.triangle" : "cross.case")
-                                        .font(.headline)
-                                    Text(allergy.tipo == "intolerancia" ? "Intolerância" : "Alergia")
-                                    Text("Severidade: \(allergy.severidade)")
-                                    if allergy.anafilaxia == true { Text("Histórico de anafilaxia").bold().foregroundStyle(.red) }
-                                    Text(allergy.reacao ?? "Reação não informada").foregroundStyle(.secondary)
-                                    if let source = allergy.fonte { Text("Fonte: \(source)").font(.caption).foregroundStyle(.secondary) }
-                                    ClinicalTimestamp(label: "Registrada em", value: allergy.criadoEm)
-                                }.padding(.vertical, 6)
-                            }
-                        } else {
-                            Text("Informação não disponível para esta consulta.").foregroundStyle(.secondary)
-                        }
-                    }
-                    if let conditions = patient.condicoes, !conditions.isEmpty {
-                        Section("Condições registradas") {
-                            ForEach(Array(conditions.enumerated()), id: \.offset) { _, condition in Text(condition) }
-                        }
                     }
                 }
                 PatientAdditionalDetails(patient: patient)

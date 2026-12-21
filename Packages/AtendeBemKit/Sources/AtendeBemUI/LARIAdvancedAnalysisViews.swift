@@ -1,4 +1,5 @@
 import AtendeBemCore
+import Charts
 import SwiftUI
 
 struct LARIAnalyticsTaskView: View {
@@ -6,6 +7,7 @@ struct LARIAnalyticsTaskView: View {
     @Environment(AppState.self) private var app
     @State private var kind = AnalysisKind.seasonality
     @State private var report: String?
+    @State private var seasonality: LARISeasonality?
     @State private var error: String?
     @State private var busy = false
     @State private var loadedContext: UUID?
@@ -36,8 +38,22 @@ struct LARIAnalyticsTaskView: View {
                         .disabled(busy).accessibilityIdentifier("lari.analytics.load")
                 }
                 if let report, loadedContext == app.contextID {
+                    if let seasonality, kind == .seasonality {
+                        Section("Qual o volume?") {
+                            LabeledContent("Consultas", value: String(seasonality.totalConsultas))
+                            Text("Período: " + seasonality.periodo.de + " a " + seasonality.periodo.ate).font(.caption)
+                        }
+                        Section("Quais dias concentram demanda?") {
+                            profileChart(seasonality.perfilSemanal)
+                        }
+                        Section("Como o volume varia por mês?") {
+                            profileChart(seasonality.perfilMensal)
+                            Text("Fonte: histórico agregado da agenda · serviço Analytics. Perfil histórico, não previsão.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Section("Relatório das fontes consultadas") {
-                        Text(report).textSelection(.enabled)
+                        if seasonality == nil { Text(report).textSelection(.enabled) }
+                        else { DisclosureGroup("Dados, escopo e limitações") { Text(report).textSelection(.enabled) } }
                         ShareLink(item: report) { Label("Compartilhar relatório", systemImage: "square.and.arrow.up") }
                     }
                 }
@@ -45,27 +61,41 @@ struct LARIAnalyticsTaskView: View {
         }
         .navigationTitle("Análises da clínica").inlineTitle()
         .task { kind = command.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR")).contains("sazon") ? .seasonality : .geography }
-        .onChange(of: kind) { _, _ in report = nil; error = nil }
-        .onChange(of: app.contextID) { _, _ in report = nil; error = nil }
-        .onChange(of: allowed) { _, permitted in if !permitted { report = nil; error = nil } }
+        .onChange(of: kind) { _, _ in report = nil; seasonality = nil; error = nil }
+        .onChange(of: app.contextID) { _, _ in report = nil; seasonality = nil; error = nil }
+        .onChange(of: allowed) { _, permitted in if !permitted { report = nil; seasonality = nil; error = nil } }
+    }
+    private func profileChart(_ profile: [LARISeasonality.Profile]) -> some View {
+        VStack(alignment: .leading) {
+            Chart(profile) { entry in
+                BarMark(x: .value("Período", String(entry.nome.prefix(3))), y: .value("Média diária", entry.mediaConsultasDia))
+                    .foregroundStyle(Brand.accent)
+                    .accessibilityLabel(entry.nome)
+                    .accessibilityValue(entry.mediaConsultasDia.formatted(.number.precision(.fractionLength(0...2))))
+            }.frame(height: 165)
+            Text("Média de consultas por dia").font(.caption).foregroundStyle(.secondary)
+        }
     }
     private func load() async {
         guard allowed, !busy, let user = app.user else { return }
         let context = app.contextID
         let requestedKind = kind
-        busy = true; error = nil; report = nil; loadedContext = context
+        busy = true; error = nil; report = nil; seasonality = nil; loadedContext = context
         defer { busy = false }
         do {
             let apiContext = await app.api.requestContextID()
             guard context == app.contextID, allowed else { return }
             let service = LARIAnalyticsService(api: app.api)
             let text: String
+            var chart: LARISeasonality? = nil
             switch requestedKind {
-            case .seasonality: text = try await service.seasonality(user: user, context: apiContext).text(clinic: app.clinicName)
+            case .seasonality:
+                let value = try await service.seasonality(user: user, context: apiContext)
+                chart = value; text = value.text(clinic: app.clinicName)
             case .geography: text = try await service.geography(user: user, context: apiContext).text(clinic: app.clinicName)
             }
             guard context == app.contextID, allowed, app.user?.id == user.id, requestedKind == kind else { return }
-            report = text
+            report = text; seasonality = chart
         } catch {
             guard context == app.contextID, allowed else { return }
             self.error = message(for: error); await app.checkSession(after: error)

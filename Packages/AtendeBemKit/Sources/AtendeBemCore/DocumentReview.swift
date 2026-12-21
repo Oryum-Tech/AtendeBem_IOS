@@ -22,6 +22,7 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
     public let signature: DocumentSignature?
     public let reportedSigned: Bool?
     public let provenance: String?
+    public let dispatchLabel: String?
     public var id: String { kind.rawValue + ":" + serverID }
     public var statusLabel: String {
         ["rascunho": "Rascunho", "emitida": "Emitida", "emitido": "Emitido", "assinada": "Assinada", "assinado": "Assinado", "solicitado": "Solicitado", "pendente": "Pendente", "concluido": "Concluído", "cancelada": "Cancelada", "cancelado": "Cancelado"][status] ?? status
@@ -59,14 +60,14 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
             ].compactMap { $0 }).joined(separator: "\n")
         }.joined(separator: "\n\n") + [item.orientacoes.map { "\n\nOrientações gerais: \($0)" }, item.justificativaAlergia.map { "\n\nJustificativa sobre alergia: \($0)" }].compactMap { $0 }.joined()
         status = item.status; date = item.emitidaEm; signature = item.assinatura
-        reportedSigned = item.assinada; provenance = item.procedencia
+        reportedSigned = item.assinada; provenance = item.procedencia; dispatchLabel = item.queueStage.label
     }
     public init(_ item: MedicalDocument) {
         serverID = item.id; patientID = item.pacienteId; authorID = item.profissionalId; kind = .certificate
         title = item.titulo ?? item.tipo.capitalized
         detail = [item.descricao, item.diasAfastamento.map { "Dias de afastamento: \($0)" }, item.cid.map { "CID informado: \($0)" }]
             .compactMap { $0 }.joined(separator: "\n\n")
-        status = item.status; date = item.emitidoEm; signature = item.assinatura; reportedSigned = nil; provenance = nil
+        status = item.status; date = item.emitidoEm; signature = item.assinatura; reportedSigned = nil; provenance = nil; dispatchLabel = nil
     }
     public init(_ item: ExamRequest) {
         serverID = item.id; patientID = item.pacienteId; authorID = item.medicoId; kind = .exam
@@ -74,7 +75,7 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
         detail = item.itens.enumerated().map { index, value in
             "\(index + 1). \(value.descricao)" + (value.tuss.map { "\nTUSS: \($0)" } ?? "")
         }.joined(separator: "\n\n") + (item.indicacaoClinica.map { "\n\nIndicação clínica: \($0)" } ?? "")
-        status = item.status; date = item.realizadoEm ?? item.criadoEm; signature = item.assinatura; reportedSigned = nil; provenance = item.origem
+        status = item.status; date = item.realizadoEm ?? item.criadoEm; signature = item.assinatura; reportedSigned = nil; provenance = item.origem; dispatchLabel = nil
     }
 }
 

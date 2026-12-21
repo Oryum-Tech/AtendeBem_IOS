@@ -54,13 +54,19 @@ struct OperationalQueueSections: View {
                 }
             }
         if let snapshot = visible {
-            Section("Aguardando · \(snapshot.queue.totalAguardando)") {
-                if snapshot.queue.itens.isEmpty { Text("Ninguém aguardando neste momento.").foregroundStyle(.secondary) }
-                ForEach(snapshot.queue.itens) { item in row(item, snapshot: snapshot, attending: false) }
-            }
-            Section("Em atendimento · \(snapshot.queue.emAtendimento.count)") {
-                if snapshot.queue.emAtendimento.isEmpty { Text("Nenhum atendimento em andamento.").foregroundStyle(.secondary) }
-                ForEach(snapshot.queue.emAtendimento) { item in row(item, snapshot: snapshot, attending: true) }
+            if snapshot.queue.itens.isEmpty && snapshot.queue.emAtendimento.isEmpty {
+                Section { Text("Sala de espera vazia").foregroundStyle(.secondary) }
+            } else {
+                if !snapshot.queue.itens.isEmpty {
+                    Section("Aguardando · \(snapshot.queue.totalAguardando)") {
+                        ForEach(snapshot.queue.itens) { item in row(item, snapshot: snapshot, attending: false) }
+                    }
+                }
+                if !snapshot.queue.emAtendimento.isEmpty {
+                    Section("Em atendimento · \(snapshot.queue.emAtendimento.count)") {
+                        ForEach(snapshot.queue.emAtendimento) { item in row(item, snapshot: snapshot, attending: true) }
+                    }
+                }
             }
         }
 

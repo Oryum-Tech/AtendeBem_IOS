@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MedicineLookup: View {
     @Binding var medicine: String
+    var onSelect: ((MedicineMatch) -> Void)? = nil
     @Environment(AppState.self) private var app
     @State private var result = RemoteResource<MedicineSearch>()
     @State private var selectedName: String?
@@ -15,11 +16,12 @@ struct MedicineLookup: View {
                 if let error = result.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                 ForEach(result.value?.itens ?? []) { item in
                     Button {
-                        selectedName = item.nomeProduto; medicine = item.nomeProduto; result.clear()
+                        selectedName = item.nomeProduto; medicine = item.nomeProduto; onSelect?(item); result.clear()
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.nomeProduto).font(.subheadline.bold())
                             if let active = item.principioAtivo { Text(active).font(.caption) }
+                            Text([item.concentracao, item.formaFarmaceutica].compactMap { $0 }.joined(separator: " · ")).font(.caption.weight(.medium))
                             if let company = item.empresa { Text(company).font(.caption).foregroundStyle(.secondary) }
                             Text("Situação: \(item.situacao)").font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
