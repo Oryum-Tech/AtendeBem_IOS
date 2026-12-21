@@ -55,6 +55,7 @@ struct PatientPickerView: View {
 struct AppointmentForm: View {
     var appointment: Appointment? = nil
     var initialDate: Date = .now
+    var initialDuration: Int = 30
     let saved: () -> Void
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -119,7 +120,7 @@ struct AppointmentForm: View {
             guard !initialized else { return }
             initialized = true
             date = appointment?.startDate ?? initialDate
-            duration = appointment?.duracaoMin ?? 30
+            duration = appointment?.duracaoMin ?? initialDuration
             if appointment == nil { await loadOptions() }
         }
     }

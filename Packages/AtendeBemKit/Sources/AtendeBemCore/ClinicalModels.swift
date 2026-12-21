@@ -141,6 +141,7 @@ public struct PrescriptionItem: Codable, Sendable, Identifiable {
 public struct CreatePrescription: Encodable, Sendable {
     public let id: String?
     public let modelo: String?
+    public let receitaOrigemId: String?
     public let pacienteId: String
     public let profissionalId: String
     public let tipo: String
@@ -156,10 +157,12 @@ public struct CreatePrescription: Encodable, Sendable {
         orientacoes: String?,
         justificativaAlergia: String?,
         id: String? = nil,
-        modelo: String? = nil
+        modelo: String? = nil,
+        receitaOrigemId: String? = nil
     ) {
         self.id = id
         self.modelo = modelo
+        self.receitaOrigemId = receitaOrigemId
         self.pacienteId = pacienteId
         self.profissionalId = profissionalId
         self.tipo = tipo
@@ -181,6 +184,10 @@ public struct Prescription: Decodable, Sendable, Identifiable {
     public let assinatura: DocumentSignature?
     public let procedencia: String?
     public let podeEnviar: Bool?
+    public let enviadaEm: String?
+    public let enviosCount: Int?
+    public let canalEnvio: [String]?
+    public let receitaOrigemId: String?
     public let orientacoes: String?
     public let justificativaAlergia: String?
 }
@@ -326,6 +333,19 @@ public struct FinancialSummary: Decodable, Sendable {
     public let inadimplencia: Double
 }
 
+public struct PatientBillingRecord: Decodable, Sendable, Identifiable {
+    public let id: String
+    public let competencia: String
+    public let descricao: String
+    public let valor: Double
+    public let valorPago: Double
+    public let saldo: Double
+    public let vencimento: String
+    public let status: String
+    public let quitadaEm: String?
+    public let vencida: Bool
+}
+
 public struct FinancialEntry: Decodable, Sendable, Identifiable {
     public let id: String
     public let data: String
@@ -336,6 +356,7 @@ public struct FinancialEntry: Decodable, Sendable, Identifiable {
     public let forma: String?
     public let status: String
     public let pacienteId: String?
+    public let liquidadoEm: String?
 }
 
 public struct DocumentSignature: Decodable, Sendable, Equatable {

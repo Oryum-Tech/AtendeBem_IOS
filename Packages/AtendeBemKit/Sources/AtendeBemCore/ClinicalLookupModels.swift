@@ -9,7 +9,7 @@ public struct MedicineSearch: Decodable, Sendable {
     public let total: Int
     public let itens: [MedicineMatch]
 }
-public struct MedicineMatch: Decodable, Sendable, Identifiable {
+public struct MedicineMatch: Codable, Sendable, Identifiable {
     public let id: String
     public let nomeProduto: String
     public let principioAtivo: String?

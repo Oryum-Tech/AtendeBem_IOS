@@ -10,6 +10,11 @@ struct AgendaView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
     @State private var showCreate = false
+    @State private var slotDate: Date?
+    @State private var slotDuration = 30
+    @State private var slots = RemoteResource<[AvailableAgendaSlot]>()
+    @State private var slotDay: String?
+    @State private var slotContext: UUID?
     @State private var displayMode = DisplayMode.day
     @State private var search = ""
     @State private var resource = RemoteResource<AgendaSnapshot>()
@@ -50,7 +55,7 @@ struct AgendaView: View {
                                 .accessibilityLabel(isWeekly ? "Próxima semana" : "Próximo dia")
                         }.buttonStyle(.borderless).frame(minHeight: 44)
                     } footer: {
-                        Text(isWeekly ? "Compare os sete dias da semana e abra os agendamentos ou um dia completo." : displayMode == .day ? "Linha do tempo do dia, por hora. Horários em UTC−03:00." : "Lista compacta dos agendamentos do dia selecionado. Horários em UTC−03:00.")
+                        Text(isWeekly ? "Compare os sete dias da semana e abra os agendamentos ou um dia completo." : displayMode == .day ? "Horários em UTC−03:00." : "Lista compacta dos agendamentos do dia selecionado. Horários em UTC−03:00.")
                     }
                     Section {
                         NavigationLink { OperationalQueueView(day: dayKey) } label: {
@@ -107,12 +112,12 @@ struct AgendaView: View {
         }.navigationTitle("Agenda")
         .toolbar {
             if app.user?.canConfirmAppointment == true {
-                Button { showCreate = true } label: { Label("Novo agendamento", systemImage: "plus") }.accessibilityIdentifier("agenda.create")
+                Button { slotDate = nil; slotDuration = 30; showCreate = true } label: { Label("Novo agendamento", systemImage: "plus") }.accessibilityIdentifier("agenda.create")
             }
         }
         .sheet(isPresented: $showCreate) {
             NavigationStack {
-                AppointmentForm(initialDate: day) {
+                AppointmentForm(initialDate: slotDate ?? day, initialDuration: slotDuration) {
                     weeklyResource.clear()
                     Task { await refresh() }
                 }
@@ -123,12 +128,40 @@ struct AgendaView: View {
         if snapshot.namesUnavailable { Section { Label("Alguns nomes não puderam ser atualizados.", systemImage: "person.crop.circle.badge.exclamationmark") } }
         let appointments = filtered(snapshot)
         if displayMode == .day && search.isEmpty {
-            ForEach(AgendaPresentation.hours(for: appointments), id: \.self) { hour in
-                let inHour = appointments.filter { AgendaPresentation.hour(of: $0) == hour }
-                Section(String(format: "%02d:00", hour)) {
-                    if inHour.isEmpty { Text("Sem agendamentos").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8) }
-                    ForEach(inHour) { appointment in appointmentLink(appointment, snapshot: snapshot) }
-                }.accessibilityIdentifier("agenda.hour.\(hour)")
+            let sorted = appointments.filter { $0.startDate != nil }.sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
+            let terminal: Set<String> = ["completed", "cancelled", "no-show"]
+            let active = sorted.filter { !terminal.contains($0.status) }
+            let closed = sorted.filter { terminal.contains($0.status) }
+            let today = dayKey == ClinicClock.day(.now)
+            Section(today ? "Agora · " + ClinicClock.time(.now) : "Atendimentos") {
+                if active.isEmpty { Text("Sem atendimentos pendentes").foregroundStyle(.secondary) }
+                ForEach(active) { appointment in appointmentLink(appointment, snapshot: snapshot) }
+            }
+            if !closed.isEmpty {
+                Section {
+                    DisclosureGroup("Concluídos e encerrados · \(closed.count)") {
+                        ForEach(closed) { appointment in appointmentLink(appointment, snapshot: snapshot) }
+                    }
+                }
+            }
+            if app.user?.canConfirmAppointment == true && app.user?.canReadClinicalData == true {
+                Section("Horários livres") {
+                    if slotDay == dayKey && slotContext == app.contextID, let values = slots.value, slots.error == nil {
+                        let available = values.filter { $0.date.map { !today || $0 >= .now } == true }
+                        if available.isEmpty { Text("Sem horários livres informados").foregroundStyle(.secondary) }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 8) {
+                            ForEach(available, id: \.inicio) { slot in
+                                if let date = slot.date {
+                                    Button(ClinicClock.time(date)) {
+                                        slotDate = date; slotDuration = slot.duracaoMin; showCreate = true
+                                    }.buttonStyle(.borderless).frame(minHeight: 44)
+                                        .accessibilityLabel("Horário livre às " + ClinicClock.time(date))
+                                }
+                            }
+                        }
+                    } else if slots.isLoading { ProgressView() }
+                    else { Text("Disponibilidade não confirmada").foregroundStyle(.secondary) }
+                }
             }
             let withoutDate = appointments.filter { $0.startDate == nil }
             if !withoutDate.isEmpty { Section("Horário indisponível") { ForEach(withoutDate) { appointmentLink($0, snapshot: snapshot) } } }
@@ -168,6 +201,15 @@ struct AgendaView: View {
         dailyContext = app.contextID
         loadedDayKey = key
         await resource.load(reset: reset, app: app) { try await ClinicalService(api: app.api).agenda(day: key) }
+        guard let user = app.user, user.canReadClinicalData, user.canConfirmAppointment, dayKey == key else { return }
+        slotDay = key; slotContext = app.contextID
+        await slots.load(reset: reset, app: app) {
+            let values: [AvailableAgendaSlot] = try await app.api.get(["disponibilidade"], query: [
+                .init(name: "profissionalId", value: user.id), .init(name: "de", value: key), .init(name: "ate", value: key)])
+            guard Set(values.map(\.inicio)).count == values.count, values.allSatisfy({ $0.duracaoMin > 0 && $0.date.map { ClinicClock.day($0) == key } == true })
+            else { throw APIError.invalidResponse }
+            return values.sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
+        }
     }
     private func refreshWeek(force: Bool = false) async {
         let requested = week
@@ -178,6 +220,12 @@ struct AgendaView: View {
         weeklyContext = app.contextID
         await weeklyResource.load(reset: reset, app: app) { try await WeeklyAgendaService(api: app.api).load(week: requested) }
     }
+}
+
+private struct AvailableAgendaSlot: Decodable, Sendable {
+    let inicio: String
+    let duracaoMin: Int
+    var date: Date? { ClinicClock.parseInstant(inicio) }
 }
 
 struct AppointmentDetailView: View {
@@ -221,6 +269,14 @@ struct AppointmentDetailView: View {
                         } label: { Label("Abrir atendimento e documentos", systemImage: "stethoscope") }
                     }
                 }
+                if let user = app.user, AppointmentAction.start.allowed(for: appointment, user: user) {
+                    Section {
+                        Button {
+                            selectedAppointment = appointment; selectedAction = .start; showConfirmation = true
+                        } label: { Label("Iniciar atendimento", systemImage: "stethoscope").fontWeight(.semibold) }
+                            .disabled(saving).frame(minHeight: 44)
+                    }
+                }
                 Section("Confirmação e presença") {
                     if let state = AppointmentConfirmationState.resolve(appointment) { Text(state.label) }
                     if let date = appointment.confirmacaoPedidaEm.flatMap(ClinicClock.parseInstant) {
@@ -239,7 +295,7 @@ struct AppointmentDetailView: View {
                 }
                 if let user = app.user {
                     Section {
-                        ForEach(AppointmentAction.allCases.filter { $0.allowed(for: appointment, user: user) }) { action in
+                        ForEach(AppointmentAction.allCases.filter { $0 != .start && $0.allowed(for: appointment, user: user) }) { action in
                             Button(action == .confirm ? "Registrar confirmação" : action.title, role: action == .cancel ? .destructive : nil) {
                                 selectedAppointment = appointment; selectedAction = action; showConfirmation = true
                             }.disabled(saving).frame(minHeight: 44)

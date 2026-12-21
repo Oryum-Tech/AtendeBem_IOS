@@ -73,6 +73,7 @@ struct PatientDocumentsView: View {
                             Text(document.title).font(.headline)
                             Text(document.statusLabel).font(.subheadline)
                             Text(document.signatureLabel).font(.caption).foregroundStyle(.secondary)
+                            if let dispatch = document.dispatchLabel { Text(dispatch).font(.caption).foregroundStyle(.secondary) }
                             if let date = document.date { Text(date).font(.caption).foregroundStyle(.secondary) }
                         }.padding(.vertical, 4)
                     }

@@ -59,7 +59,10 @@ struct HomeAppointmentFocus: View {
                 HStack(spacing: 12) { details }
                 VStack(alignment: .leading, spacing: 7) { details }
             }
-            Text("Abrir agendamento").font(.subheadline.weight(.medium)).foregroundStyle(Brand.accent)
+            if let proof = appointment.confirmadoEm.flatMap(ClinicClock.parseInstant) {
+                Text("Confirmado às " + ClinicClock.time(proof)).font(.caption).foregroundStyle(.secondary)
+            } else { Text("Confirmação não comprovada").font(.caption).foregroundStyle(.secondary) }
+            Text("Atender").font(.subheadline.weight(.semibold)).foregroundStyle(Brand.accent)
         }
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)

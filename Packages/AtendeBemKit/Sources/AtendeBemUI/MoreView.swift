@@ -2,6 +2,7 @@ import SwiftUI
 import AtendeBemCore
 
 struct MoreView: View {
+    var searchMode = false
     @Environment(AppState.self) private var app
     @State private var search = ""
     private var entries: [MoreFeature] {
@@ -9,6 +10,7 @@ struct MoreView: View {
     }
     var body: some View {
         List {
+            TextField("Buscar área ou tarefa", text: $search)
             ForEach(["Atendimento", "Conexões e gestão", "Meu aplicativo"], id: \.self) { group in
                 let matches = entries.filter { $0.group == group }
                 if !matches.isEmpty {
@@ -25,11 +27,11 @@ struct MoreView: View {
                 }
             }
             if entries.isEmpty { ContentUnavailableView.search(text: search) }
-        }.navigationTitle("Mais").tint(Brand.accent).searchable(text: $search, prompt: "Buscar uma função")
+        }.navigationTitle(searchMode ? "Buscar" : "Mais").tint(Brand.accent)
     }
     @ViewBuilder private func destination(_ feature: MoreFeature) -> some View {
         switch feature {
-        case .agenda: AgendaView(); case .patients: PatientsView(); case .lari: LARIChatView(); case .templates: ClinicalTemplatesView()
+        case .prescriptions: PrescriptionQueueView(); case .agenda: AgendaView(); case .patients: PatientsView(); case .lari: LARIChatView(); case .templates: ClinicalTemplatesView()
         case .team: TeamChatView(); case .community: CommunityView(); case .reports: ReportsView(); case .finance: FinancialDashboardView()
         case .settings: SettingsView(); case .updates: UpdatesView(); case .techbem: TechbemView()
         }
@@ -37,28 +39,28 @@ struct MoreView: View {
 }
 
 private enum MoreFeature: String, CaseIterable, Identifiable {
-    case agenda, patients, lari, templates, team, community, reports, finance, settings, updates, techbem
+    case agenda, patients, prescriptions, lari, templates, team, community, reports, finance, settings, updates, techbem
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .agenda: "Agenda"; case .patients: "Pacientes e prontuários"; case .lari: "LARI"; case .templates: "Modelos clínicos"
+        case .prescriptions: "Receitas"; case .agenda: "Agenda"; case .patients: "Pacientes e prontuários"; case .lari: "LARI"; case .templates: "Modelos clínicos"
         case .team: "Chat da equipe"; case .community: "Comunidade médica"; case .reports: "Relatórios"; case .finance: "Financeiro"
         case .settings: "Configurações"; case .updates: "Novidades"; case .techbem: "Techbem · Meu Prontuário"
         }
     }
     var detail: String {
         switch self {
-        case .agenda: "Horários, chegada e atendimento"; case .patients: "Ficha, histórico e consulta"; case .lari: "Receitas, relatórios e conversa com a assistente"
+        case .prescriptions: "Renovações, assinatura e envio"; case .agenda: "Horários, chegada e atendimento"; case .patients: "Ficha, histórico e consulta"; case .lari: "Receitas, relatórios e conversa com a assistente"
         case .templates: "Receitas, exames, protocolos e orientações"; case .team: "Mensagens internas da clínica"; case .community: "Publicações, colegas e conversas"
         case .reports: "Resultados por período"; case .finance: "Resumo e lançamentos da clínica"; case .settings: "Conta, clínica, aparência e documentos"; case .updates: "O que mudou nesta versão"; case .techbem: "Conheça o aplicativo para o paciente"
         }
     }
     var group: String {
-        switch self { case .agenda, .patients, .lari, .templates: "Atendimento"; case .team, .community, .reports, .finance: "Conexões e gestão"; case .settings, .updates, .techbem: "Meu aplicativo" }
+        switch self { case .agenda, .patients, .prescriptions, .lari, .templates: "Atendimento"; case .team, .community, .reports, .finance: "Conexões e gestão"; case .settings, .updates, .techbem: "Meu aplicativo" }
     }
     var symbol: String {
         switch self {
-        case .agenda: "calendar"; case .patients: "person.2"; case .lari: "sparkles"; case .templates: "doc.on.doc"
+        case .prescriptions: "doc.text"; case .agenda: "calendar"; case .patients: "person.2"; case .lari: "sparkles"; case .templates: "doc.on.doc"
         case .team: "bubble.left.and.bubble.right"; case .community: "person.3.sequence"; case .reports: "chart.bar.xaxis"; case .finance: "chart.line.uptrend.xyaxis"
         case .settings: "gearshape"; case .updates: "sparkles"; case .techbem: "heart.text.clipboard"
         }
@@ -69,7 +71,7 @@ private enum MoreFeature: String, CaseIterable, Identifiable {
     }
     func allowed(_ user: User?) -> Bool {
         switch self {
-        case .agenda: user?.canReadAgenda == true; case .patients: user?.canReadPatients == true; case .lari: user?.canUseLARI == true
+        case .prescriptions: user?.canPrescribe == true; case .agenda: user?.canReadAgenda == true; case .patients: user?.canReadPatients == true; case .lari: user?.canUseLARI == true
         case .templates: user?.canPrescribe == true; case .reports: user?.canReadReports == true; case .finance: user?.canReadFinancialReports == true
         case .team, .community, .settings, .updates, .techbem: user != nil
         }

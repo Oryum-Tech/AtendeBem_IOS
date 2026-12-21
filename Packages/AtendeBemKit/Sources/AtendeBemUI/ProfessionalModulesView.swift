@@ -6,6 +6,7 @@ struct FinancialDashboardView: View {
     @State private var month = Date.now
     @State private var summary = RemoteResource<FinancialSummary>()
     @State private var entries = RemoteResource<[FinancialEntry]>()
+    @State private var billing = RemoteResource<[PatientBillingRecord]>()
 
     private var monthKey: String {
         let formatter = DateFormatter()
@@ -35,6 +36,24 @@ struct FinancialDashboardView: View {
                     isLoading: summary.isLoading || entries.isLoading
                 )
             }
+            if let values = billing.value, billing.error == nil {
+                let open = values.filter { ["aberta", "parcial"].contains($0.status) && $0.saldo > 0 }
+                Section("Cobranças recorrentes · " + monthKey) {
+                    FinancialMetric(label: "Vencido", value: open.filter(\.vencida).reduce(0) { $0 + $1.saldo }, icon: "clock.badge.exclamationmark")
+                    FinancialMetric(label: "Previsto", value: open.filter { !$0.vencida }.reduce(0) { $0 + $1.saldo }, icon: "calendar")
+                    FinancialMetric(label: "Recebido nas faturas", value: values.filter { $0.status != "cancelada" }.reduce(0) { $0 + $1.valorPago }, icon: "checkmark.circle")
+                    DisclosureGroup("Vencimentos e recebimentos") {
+                        ForEach(values.filter { $0.status != "cancelada" }) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                LabeledContent(item.descricao, value: item.saldo.formatted(.currency(code: "BRL")))
+                                Text("Vencimento: " + item.vencimento).font(.caption)
+                                if let date = item.quitadaEm { Text("Quitada em " + date).font(.caption) }
+                            }
+                        }
+                    }
+                }
+            } else if billing.isLoading { ProgressView("Consultando cobranças…") }
+            else if billing.error != nil { Text("Vencimentos não confirmados pelo serviço.").foregroundStyle(.secondary) }
             if let value = summary.value {
                 Section("Resumo") {
                     FinancialMetric(label: "Faturamento", value: value.faturamento, icon: "chart.line.uptrend.xyaxis")
@@ -83,6 +102,7 @@ struct FinancialDashboardView: View {
             return
         }
         let key = monthKey
+        if reset { billing.clear() }
         async let summaryLoad: Void = summary.load(reset: reset, app: app) {
             try await app.api.get(["resumo"], query: [.init(name: "mes", value: key)])
         }
@@ -90,6 +110,12 @@ struct FinancialDashboardView: View {
             try await app.api.get(["lancamentos"], query: [.init(name: "mes", value: key)])
         }
         _ = await (summaryLoad, entriesLoad)
+        await billing.load(reset: reset, app: app) {
+            let values: [PatientBillingRecord] = try await app.api.get(["financeiro", "cobrancas"], query: [.init(name: "competencia", value: key)])
+            guard values.allSatisfy({ $0.competencia == key && $0.saldo.isFinite && $0.valorPago.isFinite && $0.valor.isFinite && $0.valorPago >= 0 }),
+                  Set(values.map(\.id)).count == values.count else { throw APIError.invalidResponse }
+            return values
+        }
     }
 
     private func categoryLabel(_ value: String) -> String {
@@ -167,6 +193,7 @@ struct LARIAssistantView: View {
                                 Text(item.confianca, format: .percent.precision(.fractionLength(0)))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                if let liquidado = entry.liquidadoEm { Text("Liquidado em " + liquidado).font(.caption).foregroundStyle(.secondary) }
                             }
                         }
                     }
