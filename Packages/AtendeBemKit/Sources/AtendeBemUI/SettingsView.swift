@@ -317,6 +317,10 @@ struct ClinicSettingsView: View {
     @State private var resource = RemoteResource<ClinicDetails>()
     @State private var name = ""
     @State private var phone = ""
+    @State private var street = ""
+    @State private var city = ""
+    @State private var state = ""
+    @State private var zip = ""
     @State private var outcome = WriteOutcome.ready
     @State private var error: String?
     @State private var saved = false
@@ -327,19 +331,37 @@ struct ClinicSettingsView: View {
     private var isBusy: Bool { outcome == .sending || resource.isLoading }
     private var hasEdits: Bool {
         guard canEdit, let current else { return false }
-        return name != current.nome || phone != (current.telefone ?? "")
+        return name != current.nome || phone != (current.telefone ?? "") || addressEdited(current)
+    }
+    private func addressEdited(_ clinic: ClinicDetails) -> Bool {
+        street != (clinic.endereco.logradouro ?? "") || city != (clinic.endereco.cidade ?? "")
+            || state != (clinic.endereco.uf ?? "") || zip != (clinic.endereco.cep ?? "")
+    }
+    /// Endereço do consultório como o svc-clinicas guarda: rua com número numa linha,
+    /// cidade, UF e CEP. É o "Endereço do prescritor" que a farmácia confere.
+    private var addressInput: ClinicAddressPatch? {
+        guard let current, addressEdited(current) else { return nil }
+        return ClinicAddressPatch(logradouro: street.trimmedOrNil, cidade: city.trimmedOrNil,
+                                  uf: state.trimmedOrNil?.uppercased(), cep: zip.trimmedOrNil)
     }
     private var validationError: String? {
         guard let current else { return nil }
         if name.trimmedOrNil == nil { return "Informe o nome da clínica para salvar." }
         if current.telefone != nil && phone.trimmedOrNil == nil { return "Informe um telefone. A remoção do contato ainda não está disponível." }
+        if addressEdited(current) {
+            if street.trimmedOrNil == nil || city.trimmedOrNil == nil { return "Informe rua com número e cidade do consultório." }
+            let uf = state.trimmingCharacters(in: .whitespaces)
+            if uf.count != 2 || !uf.allSatisfy(\.isLetter) { return "Informe a UF com 2 letras (ex.: RS)." }
+            if let cep = zip.trimmedOrNil, cep.range(of: #"^\d{5}-?\d{3}$"#, options: .regularExpression) == nil { return "Informe o CEP no formato 00000-000." }
+        }
         return nil
     }
-    private var changes: [String: String] {
-        guard let current else { return [:] }
-        var patch: [String: String] = [:]
-        if let value = name.trimmedOrNil, value != current.nome { patch["nome"] = value }
-        if let value = phone.trimmedOrNil, value != current.telefone { patch["telefone"] = value }
+    private var changes: ClinicPatch {
+        guard let current else { return ClinicPatch() }
+        var patch = ClinicPatch()
+        if let value = name.trimmedOrNil, value != current.nome { patch.nome = value }
+        if let value = phone.trimmedOrNil, value != current.telefone { patch.telefone = value }
+        patch.endereco = addressInput
         return patch
     }
     private var canSave: Bool { canEdit && validationError == nil && !changes.isEmpty && outcome.canSubmit && !isBusy && resource.error == nil }
@@ -364,16 +386,25 @@ struct ClinicSettingsView: View {
                     LabeledContent("CNPJ", value: clinic.cnpj ?? "Não informado")
                     LabeledContent("CNES", value: clinic.cnes ?? "Não informado")
                 }.disabled(isBusy || !outcome.canSubmit)
-                Section("Endereço") {
-                    Text([clinic.endereco.logradouro, clinic.endereco.cidade, clinic.endereco.uf, clinic.endereco.cep].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ").trimmedOrNil ?? "Não informado")
-                }
+                Section {
+                    if canEdit {
+                        TextField("Rua e número", text: $street).textContentType(.fullStreetAddress).accessibilityIdentifier("settings.clinic.street")
+                        TextField("Cidade", text: $city).textContentType(.addressCity)
+                        TextField("UF", text: $state).textContentType(.addressState).clinicalCodeInput()
+                        TextField("CEP", text: $zip).textContentType(.postalCode).numericTextInput()
+                    } else {
+                        Text([clinic.endereco.logradouro, clinic.endereco.cidade, clinic.endereco.uf, clinic.endereco.cep].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ").trimmedOrNil ?? "Não informado")
+                    }
+                } header: { Text("Endereço do consultório") } footer: {
+                    Text("Sai como endereço do prescritor na receita de controle especial; a farmácia confere.")
+                }.disabled(isBusy || !outcome.canSubmit)
                 if !clinic.especialidades.isEmpty { Section("Especialidades") { ForEach(clinic.especialidades, id: \.self) { Text($0) } } }
             }
             Section {
                 SettingsWriteStatus(outcome: outcome, error: error)
                 if saved && !hasEdits { Label("Dados confirmados na clínica.", systemImage: "checkmark.circle").foregroundStyle(.green) }
                 if canEdit && current != nil {
-                    Button("Salvar contato da clínica") { Task { await save() } }
+                    Button("Salvar dados da clínica") { Task { await save() } }
                         .disabled(!canSave).accessibilityIdentifier("settings.clinic.save")
                 }
                 Button(resource.error != nil && current == nil ? "Tentar novamente" : "Conferir cadastro do servidor") { Task { await load() } }
@@ -383,8 +414,8 @@ struct ClinicSettingsView: View {
                 }
             } footer: {
                 Text(canEdit
-                     ? "Nome e telefone serão atualizados para toda a clínica, inclusive na web. Conferir o servidor mantém o que você está editando; os demais dados cadastrais são apenas consultados aqui."
-                     : "Seu perfil pode consultar este cadastro. A alteração de nome e telefone é restrita à gestão da clínica.")
+                     ? "Nome, telefone e endereço serão atualizados para toda a clínica, inclusive na web. Conferir o servidor mantém o que você está editando; os demais dados cadastrais são apenas consultados aqui."
+                     : "Seu perfil pode consultar este cadastro. A alteração de nome, telefone e endereço é restrita à gestão da clínica.")
             }
         }
         .navigationTitle("Dados da clínica").inlineTitle()
@@ -405,9 +436,16 @@ struct ClinicSettingsView: View {
         }
     }
 
-    private func applyCurrent() { name = current?.nome ?? ""; phone = current?.telefone ?? "" }
+    private func applyCurrent() {
+        name = current?.nome ?? ""; phone = current?.telefone ?? ""
+        applyAddress()
+    }
+    private func applyAddress() {
+        street = current?.endereco.logradouro ?? ""; city = current?.endereco.cidade ?? ""
+        state = current?.endereco.uf ?? ""; zip = current?.endereco.cep ?? ""
+    }
     private func clearDraft() {
-        resource.clear(); name = ""; phone = ""; outcome = .ready; error = nil; saved = false; confirmRestore = false
+        resource.clear(); name = ""; phone = ""; street = ""; city = ""; state = ""; zip = ""; outcome = .ready; error = nil; saved = false; confirmRestore = false
     }
 
     private func load() async {
@@ -417,6 +455,7 @@ struct ClinicSettingsView: View {
         // administrator must not become an unintended change in the next PATCH.
         let preserveName = canEdit && current.map { name != $0.nome } == true
         let preservePhone = canEdit && current.map { phone != ($0.telefone ?? "") } == true
+        let preserveAddress = canEdit && current.map(addressEdited) == true
         let wasUncertain = outcome == .uncertain
         let previousUpdate = resource.updatedAt
         await resource.load(app: app) {
@@ -426,12 +465,13 @@ struct ClinicSettingsView: View {
         }
         guard app.contextID == context, !Task.isCancelled else { return }
         guard resource.value != nil else {
-            name = ""; phone = ""; outcome = .ready; error = nil; saved = false
+            name = ""; phone = ""; street = ""; city = ""; state = ""; zip = ""; outcome = .ready; error = nil; saved = false
             return
         }
         guard resource.error == nil, resource.updatedAt != previousUpdate else { return }
         if !canEdit || !preserveName { name = current?.nome ?? "" }
         if !canEdit || !preservePhone { phone = current?.telefone ?? "" }
+        if !canEdit || !preserveAddress { applyAddress() }
         saved = wasUncertain && changes.isEmpty && validationError == nil
         outcome = .ready; error = nil
         if let clinic = current { app.clinics = app.clinics.map { $0.id == clinicID ? $0.renamed(clinic.nome) : $0 } }
@@ -449,8 +489,10 @@ struct ClinicSettingsView: View {
             let result: ClinicDetails = try await app.api.patch(["clinicas", id], body: patch, expectedContext: apiContext)
             guard app.contextID == context, canEdit else { return }
             guard result.id == id,
-                  patch["nome"].map({ $0 == result.nome }) ?? true,
-                  patch["telefone"].map({ $0 == result.telefone }) ?? true else { throw APIError.invalidResponse }
+                  patch.nome.map({ $0 == result.nome }) ?? true,
+                  patch.telefone.map({ $0 == result.telefone }) ?? true,
+                  patch.endereco.map({ $0.logradouro == result.endereco.logradouro && $0.cidade == result.endereco.cidade && $0.uf == result.endereco.uf }) ?? true
+            else { throw APIError.invalidResponse }
             resource.value = result; resource.updatedAt = .now; resource.error = nil
             applyCurrent(); outcome = .ready; saved = true
             app.clinics = app.clinics.map { $0.id == id ? $0.renamed(result.nome) : $0 }
@@ -508,4 +550,19 @@ private struct SettingsEditorNavigation: ViewModifier {
                      : "As alterações que você ainda não salvou serão perdidas. Os dados já salvos continuam disponíveis no sistema.")
             }
     }
+}
+
+/// PATCH /clinicas/{id}: só os campos alterados vão no corpo.
+struct ClinicPatch: Encodable, Sendable {
+    var nome: String?
+    var telefone: String?
+    var endereco: ClinicAddressPatch?
+    var isEmpty: Bool { nome == nil && telefone == nil && endereco == nil }
+}
+
+struct ClinicAddressPatch: Encodable, Sendable, Equatable {
+    var logradouro: String?
+    var cidade: String?
+    var uf: String?
+    var cep: String?
 }

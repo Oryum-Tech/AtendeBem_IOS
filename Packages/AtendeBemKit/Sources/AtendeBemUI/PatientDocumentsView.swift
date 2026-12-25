@@ -114,6 +114,7 @@ struct ClinicalDocumentDetailView: View {
     @State private var review: DocumentReview?
     @State private var confirmingSignature = false
     @State private var contentReviewed = false
+    @State private var editingPatientAddress = false
     var body: some View {
         List {
             Section {
@@ -178,6 +179,19 @@ struct ClinicalDocumentDetailView: View {
                     if review.outcome == .uncertain { Text("O resultado da assinatura ainda não está confirmado. Apenas a leitura será repetida ao atualizar.").foregroundStyle(.orange) }
                     Button("Atualizar este documento") { Task { contentReviewed = false; await review.load(); await recoverSessionIfNeeded() } }.disabled(review.busy)
                 }
+                if kind == .prescription, let error = review.error, error.localizedCaseInsensitiveContains("endereço completo") {
+                    Section {
+                        if error.localizedCaseInsensitiveContains("endereço completo do paciente") {
+                            Button { editingPatientAddress = true } label: { Label("Preencher endereço do paciente", systemImage: "house") }
+                                .disabled(app.user?.canEditPatient != true)
+                        }
+                        if error.localizedCaseInsensitiveContains("endereço completo do prescritor") {
+                            NavigationLink { ClinicSettingsView() } label: { Label("Preencher endereço da clínica", systemImage: "building.2") }
+                        }
+                    } header: { Text("Completar dados exigidos pela farmácia") } footer: {
+                        Text("Depois de salvar, toque em Atualizar este documento e assine de novo.")
+                    }
+                }
             } else { ProgressView("Abrindo documento…") }
         }.navigationTitle("Revisar documento").inlineTitle()
             .navigationBarBackButtonHidden(review?.busy == true)
@@ -186,6 +200,9 @@ struct ClinicalDocumentDetailView: View {
                 guard review == nil, let user = app.user else { return }
                 let model = if let existingReview { existingReview } else { DocumentReview(api: app.api, context: await app.api.requestContextID(), kind: kind, documentID: documentID, patientID: patient.id, user: user) }
                 review = model; await model.load(); await recoverSessionIfNeeded()
+            }
+            .sheet(isPresented: $editingPatientAddress) {
+                NavigationStack { PatientAddressEditor(patientID: patient.id) }
             }
             .confirmationDialog("Assinar o documento de \(patient.nome)?", isPresented: $confirmingSignature, titleVisibility: .visible) {
                 Button(kind == .prescription && review?.delivery?.hasDestination == true ? "Confirmar assinatura e envio" : "Confirmar assinatura") { Task { await review?.sign(); contentReviewed = false; await recoverSessionIfNeeded() } }
@@ -263,3 +280,23 @@ struct NativePDF: NSViewRepresentable {
     func updateNSView(_ view: PDFView, context: Context) {}
 }
 #endif
+
+/// Abre o cadastro completo do paciente para editar (inclusive o endereço) a partir
+/// de um documento. A lista de documentos traz só o resumo do paciente; sem o
+/// cadastro completo o formulário não teria o endereço já salvo para conferir.
+struct PatientAddressEditor: View {
+    let patientID: String
+    @Environment(AppState.self) private var app
+    @State private var resource = RemoteResource<Patient>()
+    var body: some View {
+        Group {
+            if let patient = resource.value { PatientForm(patient: patient) {} }
+            else if let error = resource.error {
+                RetryState(title: "Não foi possível abrir o cadastro", detail: error) { Task { await load() } }
+            } else { ProgressView("Abrindo cadastro…") }
+        }.task { await load() }
+    }
+    private func load() async {
+        await resource.load(app: app) { try await app.api.get(["pacientes", patientID]) }
+    }
+}
