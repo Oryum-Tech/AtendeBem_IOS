@@ -1,0 +1,27 @@
+.DS_Store
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+.env*
+*.p12
+*.mobileprovision
+__pycache__/
+release/*.zip
+sync/state/
+release/builds/
+*.p8
+*.ipa
+*.xcarchive/
+.build-sim/
+.build-*/
+*.xcresult/
+# Local feedback, operational evidence and source-monitor snapshots stay local.
+release/app-store/evidence/
+release/app-store/validation-report.json
+sync/isolated/
+sync/cache/
+.local-repository-backups/
+# Isolated checkout used only for the authorized public privacy-policy update.
+.release-web-privacy/
