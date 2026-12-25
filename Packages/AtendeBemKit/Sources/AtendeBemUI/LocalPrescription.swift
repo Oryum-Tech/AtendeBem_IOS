@@ -7,9 +7,12 @@ struct LocalPrescription: Codable {
     var type: String
     var items: [PrescriptionItem]
     var medicine, dosage, quantity, guidance: String
+    // Opcionais para abrir rascunhos salvos por versões que não tinham estes campos.
+    var concentration: String? = nil
+    var form: String? = nil
     var saved = Date()
     var empty: Bool {
-        items.isEmpty && medicine.isEmpty && dosage.isEmpty && quantity.isEmpty && guidance.isEmpty && type == "comum"
+        items.isEmpty && medicine.isEmpty && (concentration ?? "").isEmpty && (form ?? "").isEmpty && dosage.isEmpty && quantity.isEmpty && guidance.isEmpty && type == "comum"
     }
     // Never persist an allergy clearance, signature, justification or review decision.
     static func account(_ env: String, _ clinic: String, _ user: String, _ patient: String) -> String {

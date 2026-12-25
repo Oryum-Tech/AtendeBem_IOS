@@ -174,6 +174,16 @@ extension View {
         #endif
     }
 
+    /// Busca sempre visível no topo da lista. Por padrão o iOS esconde o campo até a
+    /// pessoa puxar a lista para baixo, e o médico não achava onde procurar o paciente.
+    @ViewBuilder func alwaysVisibleSearch(text: Binding<String>, prompt: String) -> some View {
+        #if os(iOS)
+        self.searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
+        #else
+        self.searchable(text: text, prompt: Text(prompt))
+        #endif
+    }
+
     @ViewBuilder func numericTextInput() -> some View {
         #if os(iOS)
         self.keyboardType(.numbersAndPunctuation).autocorrectionDisabled()

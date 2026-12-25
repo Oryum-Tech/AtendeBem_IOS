@@ -81,6 +81,9 @@ struct PrescriptionForm: View {
     @State private var allergies = RemoteResource<[Allergy]>()
     @State private var items: [PrescriptionItem] = []
     @State private var medicine = ""
+    @State private var catalogMatch: MedicineMatch?
+    @State private var concentration = ""
+    @State private var pharmaceuticalForm = ""
     @State private var dosage = ""
     @State private var quantity = ""
     @State private var guidance = ""
@@ -100,7 +103,8 @@ struct PrescriptionForm: View {
         return LocalPrescription.account(app.environment.rawValue, clinic, user.id, patient.id)
     }
     private var local: LocalPrescription {
-        LocalPrescription(type:type, items:items, medicine:medicine, dosage:dosage, quantity:quantity, guidance:guidance)
+        LocalPrescription(type:type, items:items, medicine:medicine, dosage:dosage, quantity:quantity, guidance:guidance,
+                          concentration:concentration, form:pharmaceuticalForm)
     }
     private var itemFingerprint: Data? {
         let encoder = JSONEncoder()
@@ -115,7 +119,9 @@ struct PrescriptionForm: View {
         } catch { saveNotice = "Não foi possível salvar neste aparelho." }
     }
     private var preparedItems: [PrescriptionItem]? {
-        ClinicalDocumentInput.prescription(items, medicine: medicine, dosage: dosage, quantity: quantity)
+        ClinicalDocumentInput.prescription(items, medicine: medicine, dosage: dosage, quantity: quantity,
+                                           concentration: concentration, form: pharmaceuticalForm,
+                                           category: catalogMatch?.categoriaRegulatoria)
     }
 
     static func concentrationOnly(_ text: String) -> Bool {
@@ -141,7 +147,14 @@ struct PrescriptionForm: View {
         }
     }
 
+    private static let medicineAnchor = "rx.medicine"
+    @State private var scroller: ScrollViewProxy?
+
     private var form: some View {
+        ScrollViewReader { proxy in formBody.onAppear { scroller = proxy } }
+    }
+
+    private var formBody: some View {
         Form {
             Section("Paciente") { LARIPatientIdentity(patient: patient) }
             if let saveNotice { Text(saveNotice).font(.footnote) }
@@ -178,10 +191,38 @@ struct PrescriptionForm: View {
                     Text("Controle especial").tag("controle_especial")
                     Text("Antimicrobiano").tag("antimicrobiano")
                 }
-                MedicineLookup(medicine: $medicine)
-                TextField("Posologia com dose, unidade e frequência", text: $dosage, axis: .vertical)
-                if Self.concentrationOnly(dosage) || items.contains(where: { Self.concentrationOnly($0.posologia) }) {
-                    Text("A concentração sozinha não informa como usar. Confira a posologia.").foregroundStyle(.red)
+                MedicineLookup(medicine: $medicine, onNeedsVisibility: {
+                    // Espera o teclado subir e leva o campo ao topo, com as sugestões abaixo.
+                    Task { try? await Task.sleep(for: .milliseconds(350)); withAnimation { scroller?.scrollTo(Self.medicineAnchor, anchor: .top) } }
+                }) { match in
+                    catalogMatch = match
+                    concentration = match.concentracao ?? ""
+                    pharmaceuticalForm = match.formaFarmaceutica ?? ""
+                }
+                .id(Self.medicineAnchor)
+                .onChange(of: medicine) { _, novo in
+                    // Trocou o produto depois de escolher no catálogo: a categoria
+                    // regulatória era daquele produto e não vale para o novo texto.
+                    if let match = catalogMatch, match.nomeProduto != novo { catalogMatch = nil }
+                }
+                TextField("Concentração (ex.: 90 mg)", text: $concentration)
+                TextField("Forma farmacêutica (ex.: comprimido)", text: $pharmaceuticalForm)
+                TextField("Posologia: como usar (ex.: 1 comprimido ao dia por 7 dias)", text: $dosage, axis: .vertical)
+                if Self.concentrationOnly(dosage) {
+                    // O médico digitou a dose ("90 mg") em Posologia. Em vez de só barrar,
+                    // oferece levar o valor para Concentração, onde a farmácia confere.
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("“\(dosage.trimmingCharacters(in: .whitespacesAndNewlines))” é a concentração. Em Posologia, escreva como usar.")
+                            .font(.footnote).foregroundStyle(.orange)
+                        if concentration.trimmedOrNil == nil {
+                            Button("Mover para Concentração") {
+                                concentration = dosage.trimmingCharacters(in: .whitespacesAndNewlines); dosage = ""
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                } else if items.contains(where: { Self.concentrationOnly($0.posologia) }) {
+                    Text("Um item tem só a concentração em Posologia. Toque em Editar item e escreva como usar.")
+                        .font(.footnote).foregroundStyle(.orange)
                 }
                 TextField("Quantidade e unidade de dispensação", text: $quantity)
                 if !Self.hasUnit(quantity) || items.contains(where: { !Self.hasUnit($0.quantidade) }) {
@@ -203,8 +244,11 @@ struct PrescriptionForm: View {
                 }
                 Button("Adicionar outro medicamento") {
                     guard let medicine = medicine.trimmedOrNil, let dosage = dosage.trimmedOrNil else { return }
-                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank))
+                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank,
+                                                  concentracao: concentration.trimmedOrNil, formaFarmaceutica: pharmaceuticalForm.trimmedOrNil,
+                                                  categoriaRegulatoria: catalogMatch?.categoriaRegulatoria))
                     self.medicine = ""; self.dosage = ""; quantity = ""
+                    concentration = ""; pharmaceuticalForm = ""; catalogMatch = nil
                 }.disabled(medicine.trimmedOrNil == nil || dosage.trimmedOrNil == nil || !outcome.canSubmit)
             }
             if !items.isEmpty {
@@ -227,13 +271,14 @@ struct PrescriptionForm: View {
             do { recovery = try LocalPrescription.read(scope); account = scope }
             catch { saveNotice = "Rascunho local indisponível." }
         }
-        .onChange(of: [medicine, dosage, quantity, guidance, type]) { _, _ in persist() }
+        .onChange(of: [medicine, concentration, pharmaceuticalForm, dosage, quantity, guidance, type]) { _, _ in persist() }
         .onChange(of: itemFingerprint) { _, _ in persist() }
         .alert("Retomar receita de \(patient.nome)?", isPresented: Binding(get: { recovery != nil }, set: { _ in })) {
             Button("Retomar") {
                 guard account == currentAccount, let draft = recovery else { recovery = nil; return }
                 type = draft.type; items = draft.items; medicine = draft.medicine
                 dosage = draft.dosage; quantity = draft.quantity; guidance = draft.guidance
+                concentration = draft.concentration ?? ""; pharmaceuticalForm = draft.form ?? ""
                 recovery = nil
             }
             Button("Descartar", role: .destructive) { recovery = nil; persist() }

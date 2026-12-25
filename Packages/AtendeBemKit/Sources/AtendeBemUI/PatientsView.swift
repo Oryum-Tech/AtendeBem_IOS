@@ -90,7 +90,7 @@ struct PatientsView: View {
                         }
                     }
                 }
-                .searchable(text: $search, prompt: "Nome ou CPF")
+                .alwaysVisibleSearch(text: $search, prompt: "Nome ou CPF")
                 .onChange(of: search) { _, _ in page = 1; resource.clear() }
                 .onChange(of: page) { _, _ in resource.clear() }
                 .refreshable { await refresh() }

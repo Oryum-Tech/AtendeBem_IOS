@@ -9,13 +9,16 @@ public enum ClinicalDocumentInput {
     }
 
     public static func prescription(
-        _ saved: [PrescriptionItem], medicine: String, dosage: String, quantity: String
+        _ saved: [PrescriptionItem], medicine: String, dosage: String, quantity: String,
+        concentration: String = "", form: String = "", category: String? = nil
     ) -> [PrescriptionItem]? {
         guard saved.allSatisfy({ clean($0.medicamento) != nil && clean($0.posologia) != nil }) else { return nil }
         let name = clean(medicine), instructions = clean(dosage), amount = clean(quantity)
         if name == nil, instructions == nil, amount == nil { return saved.isEmpty ? nil : saved }
         guard let name, let instructions else { return nil }
-        return saved + [PrescriptionItem(medicamento: name, posologia: instructions, quantidade: amount)]
+        return saved + [PrescriptionItem(medicamento: name, posologia: instructions, quantidade: amount,
+                                         concentracao: clean(concentration), formaFarmaceutica: clean(form),
+                                         categoriaRegulatoria: category)]
     }
 
     public static func exams(_ saved: [ExamItem], exam: String, tuss: String) -> [ExamItem]? {
