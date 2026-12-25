@@ -7,6 +7,7 @@ enum WorkspaceDestination: String, CaseIterable, Codable, Identifiable {
     case today
     case agenda
     case patients
+    case prescriptions
     case lari
     case finance
     case more
@@ -18,6 +19,7 @@ enum WorkspaceDestination: String, CaseIterable, Codable, Identifiable {
         case .today: "Hoje"
         case .agenda: "Agenda"
         case .patients: "Pacientes"
+        case .prescriptions: "Receitas"
         case .lari: "LARI"
         case .finance: "Financeiro"
         case .more: "Mais"
@@ -28,7 +30,8 @@ enum WorkspaceDestination: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .today: "sun.max"
         case .agenda: "calendar"
-        case .patients: "person.2"
+        case .patients: "person.crop.circle.badge.magnifyingglass"
+        case .prescriptions: "doc.text"
         case .lari: "sparkles"
         case .finance: "chart.line.uptrend.xyaxis"
         case .more: "ellipsis.circle"
@@ -40,6 +43,7 @@ enum WorkspaceDestination: String, CaseIterable, Codable, Identifiable {
         case .today, .more: true
         case .agenda: user.canReadAgenda
         case .patients: user.canReadPatients
+        case .prescriptions: user.canReadPatients && user.canPrescribe
         case .lari: user.canUseLARI
         case .finance: user.canReadFinancialReports
         }
@@ -77,8 +81,8 @@ final class WorkspacePreferences {
     private(set) var appearance = AppAppearance.system
     private var storageKey: String?
 
-    func configure(user: User, clinicID: String?) {
-        let key = "atendebem.workspace.\(user.id).\(clinicID ?? "default")"
+    func configure(user: User, clinicID: String?, environment: RuntimeEnvironment = .production) {
+        let key = "\(environment.keychainService("atendebem.workspace")).\(user.id).\(clinicID ?? "default")"
         guard storageKey != key else {
             // Roles can change while the same clinic and account stay selected.
             destinations = normalized(destinations, for: user)
@@ -97,7 +101,7 @@ final class WorkspacePreferences {
             quickActions = (saved.quickActions ?? ClinicalShortcut.allCases).filter { seen.insert($0).inserted && $0.isAllowed(for: user) }
         } else {
             appearance = .system
-            destinations = normalized([.today, .agenda, .patients, .more], for: user)
+            destinations = normalized([.today, .agenda, user.canPrescribe ? .prescriptions : .patients, .more], for: user)
             homeWidgets = HomeWidget.allCases
             quickActions = ClinicalShortcut.allCases.filter { $0.isAllowed(for: user) }
         }
@@ -126,6 +130,11 @@ final class WorkspacePreferences {
         save()
     }
 
+    func restoreDestinations(_ previous: [WorkspaceDestination], for user: User) {
+        destinations = normalized(previous, for: user)
+        save()
+    }
+
     func setHomeWidget(_ widget: HomeWidget, enabled: Bool) {
         if enabled, !homeWidgets.contains(widget) { homeWidgets.append(widget) }
         if !enabled { homeWidgets.removeAll { $0 == widget } }
@@ -144,7 +153,7 @@ final class WorkspacePreferences {
     }
 
     func reset(for user: User) {
-        destinations = normalized([.today, .agenda, .patients, .more], for: user)
+        destinations = normalized([.today, .agenda, user.canPrescribe ? .prescriptions : .patients, .more], for: user)
         homeWidgets = HomeWidget.allCases
         quickActions = ClinicalShortcut.allCases.filter { $0.isAllowed(for: user) }
         appearance = .system
@@ -173,12 +182,23 @@ struct WorkspaceCustomizationView: View {
     @Environment(AppState.self) private var app
     @Environment(WorkspacePreferences.self) private var preferences
     @State private var confirmReset = false
+    @State private var initialTabs: [WorkspaceDestination]?
 
     var body: some View {
         List {
             if let user = app.user {
                 Section {
-                    Text("Deixe as ações mais usadas ao alcance. As preferências ficam neste aparelho, separadas por conta e clínica.").foregroundStyle(.secondary)
+                    Label(app.clinicName, systemImage: "building.2")
+                        .font(.headline).foregroundStyle(Brand.accent)
+                    Text(preferences.destinations.map(\.title).joined(separator: " → "))
+                        .font(.subheadline.weight(.medium))
+                    if let initialTabs, initialTabs != preferences.destinations {
+                        Button("Restaurar abas anteriores") {
+                            preferences.restoreDestinations(initialTabs, for: user)
+                        }
+                    }
+                } header: { Text("Prévia das abas") } footer: {
+                    Text("As mudanças ficam salvas neste aparelho, para a conta e a clínica em uso.")
                 }
                 if user.canUseLARI {
                     Section {
@@ -203,12 +223,12 @@ struct WorkspaceCustomizationView: View {
                     }
                 }
                 Section {
-                    ForEach([WorkspaceDestination.today, .agenda, .patients].filter { $0.isAllowed(for: user) }) { destination in
+                    ForEach([WorkspaceDestination.today, .agenda, .patients, .prescriptions].filter { $0.isAllowed(for: user) }) { destination in
                         Toggle(isOn: Binding(get: { preferences.destinations.contains(destination) }, set: { preferences.setDestination(destination, enabled: $0, user: user) })) {
                             Label(destination.title, systemImage: destination.symbol)
-                        }
+                        }.disabled(!preferences.destinations.contains(destination) && preferences.destinations.count >= 4)
                     }
-                    Label("Mais permanece disponível", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
+                    Label("Mais e busca permanecem disponíveis", systemImage: "magnifyingglass").foregroundStyle(.secondary)
                 } header: { Text("Abas principais") } footer: { Text("Até quatro abas. Todas as demais funções continuam acessíveis em Mais.") }
                 Section {
                     ForEach(preferences.destinations.filter { $0 != .more }) { destination in Label(destination.title, systemImage: destination.symbol) }
@@ -217,6 +237,7 @@ struct WorkspaceCustomizationView: View {
                 Section { Button("Restaurar minhas preferências", role: .destructive) { confirmReset = true } }
             }
         }.navigationTitle("Tela inicial e atalhos").inlineTitle()
+        .onAppear { if initialTabs == nil { initialTabs = preferences.destinations } }
         #if os(iOS)
         .toolbar { EditButton() }
         #endif

@@ -139,3 +139,13 @@ private func appointmentJSON(_ status: String) -> String {
     let bytes = try await api.pdf(["receitas", "test", "pdf"])
     #expect(bytes.starts(with: Data("%PDF-".utf8)))
 }
+
+@Test func prescriptionTabIsRestrictedToPrescribersAndRespectsSavedOrder() throws {
+    let doctor = try user(["medico"])
+    let reception = try user(["recepcao"])
+    let saved = ["today", "agenda", "prescriptions", "more"]
+    #expect(WorkspacePolicy.tabs(saved, user: doctor) == saved)
+    #expect(WorkspacePolicy.tabs(saved, user: reception) == ["today", "agenda", "more"])
+    #expect(WorkspacePolicy.tabs(["prescriptions", "prescriptions", "patients"], user: doctor) == ["prescriptions", "patients", "more"])
+    #expect(WorkspacePolicy.tabs(["prescriptions"], user: reception) == ["today", "more"])
+}

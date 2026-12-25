@@ -78,7 +78,7 @@ struct PatientDocumentsView: View {
                     }
                 }
             }
-        }.navigationTitle("Documentos do paciente").inlineTitle()
+        }.clinicList().navigationTitle("Documentos do paciente").inlineTitle()
             .searchable(text: $search, prompt: "Buscar nos documentos")
             .task { await load() }.refreshable { await load() }
     }
@@ -110,104 +110,229 @@ struct ClinicalDocumentDetailView: View {
     let kind: ClinicalDocumentKind
     let documentID: String
     var existingReview: DocumentReview? = nil
+    var newExam: ClinicalDocumentSnapshot? = nil
+    var reviewedAllergies: [Allergy]? = nil
     @Environment(AppState.self) private var app
     @State private var review: DocumentReview?
-    @State private var confirmingSignature = false
-    @State private var contentReviewed = false
-    @State private var editingPatientAddress = false
+    private struct DispatchChoice: Identifiable {
+        let document: ClinicalDocumentSnapshot
+        let contact: PrescriptionDeliveryReview
+        let id, address: String
+    }
+    @State private var dispatchChoice: DispatchChoice?
+
     var body: some View {
         List {
             Section {
-                Text(patient.nome).font(.headline)
-                Text(app.clinicName).foregroundStyle(.secondary)
+                if kind == .prescription {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(patient.nome + " · " + app.clinicName).font(.subheadline.bold()).foregroundStyle(Brand.muted)
+                        Text("Receituário").font(.largeTitle.weight(.heavy)).tracking(-1).foregroundStyle(Brand.ink)
+                    }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                } else {
+                    Text(patient.nome).font(.headline)
+                    Label(app.clinicName, systemImage: "building.2").foregroundStyle(.secondary)
+                }
             }
             if let review {
                 if let document = review.document {
-                    Section {
-                        LabeledContent("Situação", value: document.statusLabel)
-                        if let date = document.date { LabeledContent("Data informada", value: date) }
-                        Text(document.signatureLabel).font(.footnote)
-                        if let signature = document.signature {
-                            LabeledContent("Verificação", value: signature.codigoVerificacao).textSelection(.enabled)
-                        }
-                    } header: { Text(document.title) }
-                    Section {
-                        Text(review.reviewDetail.isEmpty ? "O serviço não forneceu o conteúdo em texto. Consulte o PDF." : review.reviewDetail).textSelection(.enabled)
-                        if kind == .prescription && document.status == "rascunho" {
-                            Text("O serviço disponibiliza o PDF da receita após a assinatura.").font(.footnote).foregroundStyle(.secondary)
-                        } else if document.canOpenPDF {
-                            NavigationLink { DocumentPDFView(path: [kind.rawValue, documentID, "pdf"], title: document.title) } label: { Label("Abrir PDF deste documento", systemImage: "doc.richtext") }
-                        } else if kind == .exam {
-                            Text("Este registro não disponibiliza PDF de requisição. Consulte os arquivos dos resultados recebidos.").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } header: { Text(review.hasCompletePrescriptionPayload ? "Conteúdo da receita preparada nesta sessão" : "Conteúdo retornado pelo serviço") } footer: { Text(kind == .prescription ? (review.hasCompletePrescriptionPayload ? "A revisão combina o conteúdo enviado nesta sessão com os itens conferidos no sistema. O PDF fica disponível após a assinatura. A conferência não bloqueia alterações simultâneas de forma atômica." : "O serviço pode omitir orientações gerais e justificativas de alergia de receitas criadas em outros fluxos. Sem os dados completos da criação, a assinatura fica indisponível nesta tela.") : "Quando disponível, confira também o PDF: ele pode incluir informações que o serviço não retorna neste resumo.") }
-                    if kind == .exam, app.user.map(ExternalExamPolicy.canReceive) == true {
-                        Section {
-                            NavigationLink { ExternalExamDetailView(patient: patient, examID: documentID) } label: {
-                                Label("Consultar e anexar resultados", systemImage: "paperclip")
+                    if kind == .prescription, let reviewedAllergies {
+                        Section("Alergias consultadas ao preparar") {
+                            if reviewedAllergies.isEmpty { Text("Sem registros. Confirme com o paciente.") }
+                            ForEach(Array(reviewedAllergies.enumerated()), id: \.offset) { _, item in
+                                Text(item.substancia + " · " + item.severidade).bold()
+                                Text(item.fonte?.trimmedOrNil ?? "Fonte não informada").font(.caption)
+                                if item.anafilaxia == true { Text("Histórico de anafilaxia").foregroundStyle(.red) }
                             }
                         }
                     }
+                    summary(document, review)
+                    content(document, review)
                     if let reason = review.signingUnavailableReason {
                         Section {
-                            Label("Assinatura indisponível nesta tela", systemImage: "lock")
+                            Label("Assinatura indisponível", systemImage: "lock")
                             Text(reason).font(.footnote).foregroundStyle(.secondary)
                         }
-                    } else if document.canSign(user: review.user) {
-                        Section {
-                            if kind == .prescription, let delivery = review.delivery {
-                                Text(delivery.name).font(.headline)
-                                LabeledContent("WhatsApp cadastrado", value: delivery.phone ?? "Não informado")
-                                LabeledContent("E-mail cadastrado", value: delivery.email ?? "Não informado")
-                                Text(delivery.hasDestination ? "Ao assinar, o serviço inicia o envio da receita pelos canais cadastrados acima. Se o contato estiver incorreto, atualize o cadastro antes de assinar." : "Nenhum contato de entrega está cadastrado. Você pode assinar para obter o PDF; a entrega eletrônica depende de atualizar o cadastro do paciente.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            Toggle(kind == .prescription ? "Revisei o conteúdo, o paciente e os contatos de envio" : "Revisei o conteúdo e confirmei o paciente", isOn: $contentReviewed).disabled(review.busy)
-                            Button(kind == .prescription && review.delivery?.hasDestination == true ? "Assinar e solicitar envio" : "Assinar este documento") { confirmingSignature = true }
-                                .disabled(!contentReviewed || !review.canSign)
-                        } footer: { Text("A assinatura será solicitada ao serviço com o certificado vinculado à sua conta.") }
+                    } else if document.canSign(user: review.user), review.outcome != .uncertain {
+                        confirmation(document, review)
                     }
-                    if kind == .prescription, document.signature != nil {
-                        Section {
-                            Label("Assinatura confirmada pelo serviço", systemImage: "signature")
-                            Text("A assinatura aciona o fluxo de envio do sistema. Esta tela não confirma a entrega ao paciente e não repete o envio automaticamente.").font(.footnote).foregroundStyle(.secondary)
+                    if kind == .prescription && document.dispatchAllowed {
+                        Section("Envio da receita assinada") {
+                            if review.prescriptionDelivery == .succeeded {
+                                Label("Na fila de envio · entrega sem confirmação", systemImage: "clock")
+                            } else if review.prescriptionDelivery == .uncertain {
+                                Text("Resultado desconhecido. Confira o histórico antes de repetir.")
+                            } else if review.canDispatchPrescription, let contact = review.delivery {
+                                let action = document.dispatchCount == 0 ? "Enviar" : "Reenviar"
+                                if let email = contact.email {
+                                    Button(action + " por e-mail") { dispatchChoice = DispatchChoice(document:document,contact:contact,id:"email",address:email) }
+                                }
+                                if let phone = contact.phone {
+                                    Button(action + " por WhatsApp") { dispatchChoice = DispatchChoice(document:document,contact:contact,id:"whatsapp",address:phone) }
+                                }
+                            }
+                        }
+                        .alert(item: $dispatchChoice) { choice in
+                            Alert(title: Text("Confirmar envio sem nova assinatura?"),
+                                  message: Text(choice.contact.name + " · " + choice.address),
+                                  primaryButton: .default(Text("Confirmar envio")) {
+                                    Task {
+                                        await review.dispatchPrescription(choice.document,to:choice.contact,channel:choice.id)
+                                        await recoverSessionIfNeeded()
+                                    }
+                                  }, secondaryButton: .cancel(Text("Cancelar")))
+                        }
+                    }
+                    if kind == .exam {
+                        if let newExam {
+                            examDelivery(newExam, review)
+                        }
+                        if app.user.map(ExternalExamPolicy.canReceive) == true {
+                            Section {
+                                NavigationLink { ExternalExamDetailView(patient: patient, examID: documentID) } label: {
+                                    Label("Consultar e anexar resultados", systemImage: "paperclip")
+                                }
+                            }
                         }
                     }
                 }
                 Section {
                     ConnectionState(updatedAt: review.updatedAt, error: review.error, isLoading: review.busy)
-                    if review.outcome == .uncertain { Text("O resultado da assinatura ainda não está confirmado. Apenas a leitura será repetida ao atualizar.").foregroundStyle(.orange) }
-                    Button("Atualizar este documento") { Task { contentReviewed = false; await review.load(); await recoverSessionIfNeeded() } }.disabled(review.busy)
-                }
-                if kind == .prescription, let error = review.error, error.localizedCaseInsensitiveContains("endereço completo") {
-                    Section {
-                        if error.localizedCaseInsensitiveContains("endereço completo do paciente") {
-                            Button { editingPatientAddress = true } label: { Label("Preencher endereço do paciente", systemImage: "house") }
-                                .disabled(app.user?.canEditPatient != true)
-                        }
-                        if error.localizedCaseInsensitiveContains("endereço completo do prescritor") {
-                            NavigationLink { ClinicSettingsView() } label: { Label("Preencher endereço da clínica", systemImage: "building.2") }
-                        }
-                    } header: { Text("Completar dados exigidos pela farmácia") } footer: {
-                        Text("Depois de salvar, toque em Atualizar este documento e assine de novo.")
+                    if review.outcome == .uncertain {
+                        Text("Assinatura sem confirmação. Consulte a situação antes de qualquer outra ação.").foregroundStyle(.orange)
                     }
+                    Button(review.outcome == .uncertain ? "Consultar assinatura" : "Atualizar documento") {
+                        Task { await review.load(); await recoverSessionIfNeeded() }
+                    }.disabled(review.busy)
+                } footer: {
+                    Text("A atualização só consulta o documento. Não repete a assinatura ou o envio.")
                 }
             } else { ProgressView("Abrindo documento…") }
-        }.navigationTitle("Revisar documento").inlineTitle()
-            .navigationBarBackButtonHidden(review?.busy == true)
-            .interactiveDismissDisabled(review?.busy == true)
-            .task {
-                guard review == nil, let user = app.user else { return }
-                let model = if let existingReview { existingReview } else { DocumentReview(api: app.api, context: await app.api.requestContextID(), kind: kind, documentID: documentID, patientID: patient.id, user: user) }
-                review = model; await model.load(); await recoverSessionIfNeeded()
+        }
+        .clinicList()
+        .navigationTitle(review?.canSign == true ? "Revisar e assinar" : "Documento")
+        .inlineTitle().tint(Brand.accent)
+        .navigationBarBackButtonHidden(review?.busy == true)
+        .interactiveDismissDisabled(review?.busy == true)
+        .task {
+            guard review == nil, let user = app.user else { return }
+            let scope = app.contextID
+            let context = await app.api.requestContextID()
+            guard scope == app.contextID, !Task.isCancelled else { return }
+            let model = existingReview ?? DocumentReview(api: app.api, context: context, kind: kind,
+                documentID: documentID, patientID: patient.id, user: user, isContextCurrent: { app.contextID == scope })
+            review = model
+            await model.load()
+            await recoverSessionIfNeeded()
+        }
+        .onChange(of: app.contextID) { _, _ in review?.invalidate() }
+    }
+
+    private func summary(_ document: ClinicalDocumentSnapshot, _ review: DocumentReview) -> some View {
+        Section {
+            LabeledContent("Documento", value: document.statusLabel)
+            Label(document.signatureLabel, systemImage: "signature").font(.subheadline)
+            if kind == .exam, newExam != nil {
+                switch review.examDelivery {
+                case .ready: Text("Envio separado da emissão").foregroundStyle(.secondary)
+                case .sending: ProgressView("Solicitando envio…")
+                case .succeeded: Label("Envio na fila. Entrega ainda sem confirmação.", systemImage: "paperplane").foregroundStyle(Brand.accent)
+                case .uncertain: Label("Envio sem confirmação. Confira com a recepção antes de repetir.", systemImage: "exclamationmark.triangle")
+                }
+            } else if kind == .certificate || (kind == .prescription && document.signature != nil) {
+                Label(kind == .prescription ? document.dispatchLabel : "Entrega ao paciente sem confirmação nesta tela", systemImage: "paperplane").font(.subheadline)
             }
-            .sheet(isPresented: $editingPatientAddress) {
-                NavigationStack { PatientAddressEditor(patientID: patient.id) }
+            DisclosureGroup("Dados do documento") {
+                LabeledContent("Identificador", value: documentID).textSelection(.enabled)
+                if let date = document.date { LabeledContent("Data informada", value: date) }
+                if let signature = document.signature, signature.padrao == "ICP-Brasil" {
+                    LabeledContent("Verificação", value: signature.codigoVerificacao).textSelection(.enabled)
+                }
             }
-            .confirmationDialog("Assinar o documento de \(patient.nome)?", isPresented: $confirmingSignature, titleVisibility: .visible) {
-                Button(kind == .prescription && review?.delivery?.hasDestination == true ? "Confirmar assinatura e envio" : "Confirmar assinatura") { Task { await review?.sign(); contentReviewed = false; await recoverSessionIfNeeded() } }
-                Button("Voltar à revisão", role: .cancel) {}
-            } message: { Text(kind == .prescription ? "O conteúdo e os contatos serão consultados novamente. Ao assinar, o serviço inicia o envio pelos canais cadastrados. Se algo mudar, será necessária outra revisão." : "O conteúdo será consultado novamente antes da solicitação. Se tiver mudado, você deverá revisá-lo outra vez.") }
+        } header: { Text(document.title) }
+    }
+
+    private func content(_ document: ClinicalDocumentSnapshot, _ review: DocumentReview) -> some View {
+        Section {
+            Text(review.reviewDetail.isEmpty ? "Conteúdo em texto indisponível. Confira o PDF." : review.reviewDetail)
+                .textSelection(.enabled)
+            if kind == .prescription && document.status == "rascunho" {
+                Text("O PDF fica disponível após a assinatura.").font(.footnote).foregroundStyle(.secondary)
+            } else if document.canOpenPDF {
+                NavigationLink { DocumentPDFView(path: [kind.rawValue, documentID, "pdf"], title: document.title) } label: {
+                    Label("Abrir PDF", systemImage: "doc.richtext")
+                }
+            } else if kind == .exam {
+                Text("Este exame não tem PDF de requisição. Consulte os arquivos dos resultados.").font(.footnote)
+            }
+        } header: { Text(review.hasCompletePrescriptionPayload ? "Receita preparada agora" : "Conteúdo") }
+        footer: {
+            if kind != .prescription {
+                Text("Confira também o PDF, se disponível. Ele pode incluir mais informações que este resumo.")
+            } else if !review.hasCompletePrescriptionPayload {
+                Text("O histórico pode omitir orientações e justificativas de alergia.")
+            }
+        }
+    }
+
+    private func confirmation(_ document: ClinicalDocumentSnapshot, _ review: DocumentReview) -> some View {
+        let delivery = review.delivery
+        let sends = kind == .prescription && delivery?.hasDestination == true
+        return Section {
+            if let delivery {
+                Text(delivery.name).font(.headline)
+                if let phone = delivery.phone { LabeledContent("WhatsApp", value: phone) }
+                if let email = delivery.email { LabeledContent("E-mail", value: email) }
+                if !delivery.hasDestination { Text("Sem contato cadastrado. Ao assinar, você poderá obter o PDF.") }
+            }
+            Text(sends
+                ? "Confira o paciente, o conteúdo e os contatos. Ao confirmar, você autoriza a assinatura com seu certificado e solicita o envio pelos canais cadastrados."
+                : "Confira o paciente e o conteúdo. Ao confirmar, você autoriza a assinatura com seu certificado.")
+                .font(.subheadline)
+            Button {
+                Task {
+                    guard review.document == document, review.delivery == delivery, review.canSign else { return }
+                    await review.sign()
+                    await recoverSessionIfNeeded()
+                }
+            } label: {
+                Text(sends ? "Confirmar assinatura e envio" : "Confirmar assinatura")
+                    .font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(red: 0, green: 0.39, blue: 0.26)).foregroundStyle(.white)
+            .disabled(!review.canSign || review.reviewDetail.isEmpty)
+            .accessibilityIdentifier("document.confirmSignature")
+        } header: { Text("Confirmação do profissional") }
+        footer: { Text("Vamos conferir os dados novamente antes de assinar. Se mudarem, revise a nova versão.") }
+    }
+
+    @ViewBuilder private func examDelivery(_ issued: ClinicalDocumentSnapshot, _ review: DocumentReview) -> some View {
+        let contact = PrescriptionDeliveryReview(patient)
+        if review.canSendExam(issued: issued, contact: contact) {
+            Section {
+                if let phone = contact.phone {
+                    Button("Enviar por WhatsApp para " + phone) { requestDelivery(["whatsapp"], issued, contact, review) }
+                }
+                if let email = contact.email {
+                    Button("Enviar por e-mail para " + email) { requestDelivery(["email"], issued, contact, review) }
+                }
+                if contact.phone != nil && contact.email != nil {
+                    Button("Enviar pelos dois canais") { requestDelivery(["whatsapp", "email"], issued, contact, review) }
+                }
+            } header: { Text("Enviar pedido assinado") }
+            footer: { Text("Confira o destino. Ao tocar, você solicita o envio deste pedido uma única vez.") }
+        } else if !contact.hasDestination {
+            Section { Text("Nenhum contato cadastrado para o envio. Você pode abrir o PDF do pedido.") }
+        }
+    }
+
+    private func requestDelivery(_ channels: [String], _ issued: ClinicalDocumentSnapshot,
+                                 _ contact: PrescriptionDeliveryReview, _ review: DocumentReview) {
+        Task {
+            await review.sendExam(issued: issued, contact: contact, channels: channels)
+            await recoverSessionIfNeeded()
+        }
     }
     private func recoverSessionIfNeeded() async {
         if !(await app.api.hasSession()) { await app.checkSession(after: APIError.sessionExpired) }
@@ -281,22 +406,108 @@ struct NativePDF: NSViewRepresentable {
 }
 #endif
 
-/// Abre o cadastro completo do paciente para editar (inclusive o endereço) a partir
-/// de um documento. A lista de documentos traz só o resumo do paciente; sem o
-/// cadastro completo o formulário não teria o endereço já salvo para conferir.
-struct PatientAddressEditor: View {
+
+/// The clinical API scopes document access to one explicitly chosen patient.
+private struct PrescriptionInboxData: Sendable {
+    let patient: Patient
+    let documents: [ClinicalDocumentSnapshot]
+}
+
+struct PatientPrescriptionInbox: View {
     let patientID: String
     @Environment(AppState.self) private var app
-    @State private var resource = RemoteResource<Patient>()
+    @State private var inbox = RemoteResource<PrescriptionInboxData>()
+
     var body: some View {
         Group {
-            if let patient = resource.value { PatientForm(patient: patient) {} }
-            else if let error = resource.error {
-                RetryState(title: "Não foi possível abrir o cadastro", detail: error) { Task { await load() } }
-            } else { ProgressView("Abrindo cadastro…") }
-        }.task { await load() }
+            if let user = app.user, user.canReadClinicalData && user.canReadPatients && user.canPrescribe {
+                List {
+                    if inbox.isLoading || inbox.error != nil {
+                        Section {
+                            ConnectionState(updatedAt: inbox.updatedAt, error: inbox.error, isLoading: inbox.isLoading)
+                            if inbox.error != nil {
+                                Button("Atualizar receitas") { Task { await load() } }.disabled(inbox.isLoading)
+                            }
+                        }
+                    }
+                    if let data = inbox.value, data.patient.id == patientID {
+                        let pending = data.documents.filter { $0.canSign(user: user) }
+                        let other = data.documents.filter { !$0.canSign(user: user) }
+                        Section {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(data.patient.nome).font(.subheadline.bold()).foregroundStyle(Brand.muted)
+                                Text("Receitas").font(.largeTitle.weight(.heavy)).tracking(-1).foregroundStyle(Brand.ink)
+                            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                        }
+                        Section("Esperando você") {
+                            if pending.isEmpty {
+                                Text("Nenhum rascunho seu para revisar.").foregroundStyle(Brand.muted)
+                            }
+                            ForEach(pending) { row($0, patient: data.patient, pending: true) }
+                        }.textCase(nil)
+                        if !other.isEmpty {
+                            Section("Histórico") {
+                                ForEach(other) { row($0, patient: data.patient, pending: false) }
+                            }.textCase(nil)
+                        }
+                        Section {
+                            NavigationLink { PrescriptionForm(patient: data.patient) } label: {
+                                Label("Nova receita", systemImage: "plus").font(.headline)
+                                    .frame(maxWidth: .infinity, minHeight: 56)
+                                    .foregroundStyle(.white).background(Brand.secondary, in: RoundedRectangle(cornerRadius: 18))
+                            }.accessibilityIdentifier("rx.new")
+                        }
+                    }
+                }.clinicList().refreshable { await load() }
+                    .task(id: app.contextID) { await load() }
+            } else { RestrictedState() }
+        }.navigationTitle("Receitas").inlineTitle()
     }
+
+    private func row(_ document: ClinicalDocumentSnapshot, patient: Patient, pending: Bool) -> some View {
+        NavigationLink {
+            ClinicalDocumentDetailView(patient: patient, kind: .prescription, documentID: document.serverID)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { description(document); Spacer(); status(document, pending) }
+                VStack(alignment: .leading, spacing: 10) { description(document); status(document, pending) }
+            }.padding(.vertical, 9)
+        }.accessibilityIdentifier(pending ? "rx.review" : "rx.history")
+    }
+
+    private func description(_ document: ClinicalDocumentSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(document.title).font(.headline).foregroundStyle(Brand.ink)
+            Text(document.signatureLabel).font(.footnote)
+            if document.signature != nil {
+                Text(document.dispatchLabel).font(.caption).foregroundStyle(Brand.muted)
+            }
+            if let date = document.date, let instant = ClinicClock.parseInstant(date) {
+                Text(instant, format: .dateTime.day().month().year().hour().minute())
+                    .environment(\.timeZone, ClinicClock.timeZone).font(.footnote).foregroundStyle(Brand.muted)
+            }
+        }
+    }
+
+    private func status(_ document: ClinicalDocumentSnapshot, _ pending: Bool) -> some View {
+        Text(pending ? "Revisar" : document.statusLabel)
+            .font(.footnote.bold()).padding(.horizontal, pending ? 20 : 10).frame(minHeight: pending ? 44 : 30)
+            .foregroundStyle(pending ? Color.white : Brand.ink)
+            .background(pending ? Brand.secondary : Brand.soft, in: Capsule())
+    }
+
     private func load() async {
-        await resource.load(app: app) { try await app.api.get(["pacientes", patientID]) }
+        guard let user = app.user, user.canReadPatients && user.canReadClinicalData && user.canPrescribe else {
+            inbox.clear(); return
+        }
+        let context = app.contextID
+        await inbox.load(reset: true, app: app) {
+            let patient: Patient = try await app.api.get(["pacientes", patientID])
+            try Task.checkCancellation()
+            guard context == app.contextID, app.user?.id == user.id, app.user?.canPrescribe == true,
+                  patient.id == patientID, !patient.nome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw APIError.invalidResponse }
+            let items = try await ClinicalDocuments.list(api: app.api, kind: .prescription, patientID: patientID)
+            return PrescriptionInboxData(patient: patient, documents: items)
+        }
     }
 }

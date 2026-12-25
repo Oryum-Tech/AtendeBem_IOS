@@ -19,16 +19,18 @@ struct ConnectionState: View {
     let isLoading: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error {
-                Label(error, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("connection.error")
-            }
-            if isLoading { ProgressView("Atualizando…") }
-            if let updatedAt {
-                Text("Última atualização: \(updatedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary)
+        if error != nil || isLoading {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("connection.error")
+                    if let updatedAt {
+                        Text("Última leitura válida às \(ClinicClock.time(updatedAt)).")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if isLoading { ProgressView("Atualizando…") }
             }
         }
     }
@@ -76,40 +78,41 @@ struct AgendaAppointmentRow: View {
     var typeLabel: String? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(typeColor ?? appointmentAgendaColor(appointment))
-                .frame(width: 4)
-                .opacity(appointment.status == "completed" ? 0.55 : 1)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(agendaTimeRange(for: appointment)).font(.subheadline).monospacedDigit()
-                Spacer()
-                Text(appointment.statusLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.thinMaterial, in: Capsule())
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { appointmentSummary; Spacer(minLength: 0); badge }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 5) { appointmentSummary; badge }
             }
-            Text(patientName ?? "Paciente")
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .strikethrough(appointment.status == "completed")
-            Label(typeLabel ?? appointmentTypeLabel(appointment), systemImage: appointment.canal == "teleconsulta" ? "video" : "circle.fill")
-                .font(.caption)
-                .foregroundStyle(typeColor ?? appointmentAgendaColor(appointment))
             if let confirmation = AppointmentConfirmationState.resolve(appointment) {
-                Label(confirmation.label, systemImage: "checkmark.bubble").font(.caption).foregroundStyle(.secondary)
+                Label(confirmation.label(channel: appointment.confirmadoCanal), systemImage: confirmation == .patient ? "bubble.left" : "checkmark.bubble")
+                    .font(.caption).foregroundStyle(confirmation == .patient ? Color.blue : Color.secondary)
             }
             if let motivo = appointment.motivo, !motivo.isEmpty {
                 Text(motivo).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
-            }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var appointmentSummary: some View {
+        Text(appointment.startDate.map { ClinicClock.time($0).replacingOccurrences(of: ":", with: "h") } ?? "—")
+            .font(.subheadline.weight(.heavy)).monospacedDigit().fixedSize()
+            .accessibilityLabel(agendaTimeRange(for: appointment))
+        VStack(alignment: .leading, spacing: 3) {
+            Text(patientName ?? "Paciente").font(.headline).foregroundStyle(Brand.ink)
+                .strikethrough(appointment.status == "completed")
+            HStack(spacing: 6) {
+                if let typeColor { Circle().fill(typeColor).frame(width: 7, height: 7) }
+                Text(typeLabel ?? appointmentTypeLabel(appointment))
+                if appointment.duracaoMin > 0 { Text("· \(appointment.duracaoMin) min") }
+            }.font(.footnote).foregroundStyle(Brand.muted)
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+    private var badge: some View {
+        Text(appointment.statusLabel).font(.caption.bold()).foregroundStyle(Brand.ink)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(appointmentAgendaColor(appointment).opacity(0.15), in: Capsule()).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -168,14 +171,6 @@ extension View {
             .textContentType(.username)
         #else
         self.textContentType(.username).autocorrectionDisabled()
-        #endif
-    }
-
-    @ViewBuilder func numericTextInput() -> some View {
-        #if os(iOS)
-        self.keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
-        #else
-        self.autocorrectionDisabled()
         #endif
     }
 

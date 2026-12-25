@@ -104,3 +104,15 @@ public enum AgendaPresentation {
         return Array(min(8, values.min() ?? 8)...max(18, values.max() ?? 18))
     }
 }
+
+public enum AgendaDatePresentation {
+    public static func title(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.timeZone = ClinicClock.timeZone
+        formatter.dateFormat = "EEEE, d 'de' MMMM 'de' yyyy"
+        let result = formatter.string(from: date)
+        return result.prefix(1).uppercased() + result.dropFirst()
+    }
+}

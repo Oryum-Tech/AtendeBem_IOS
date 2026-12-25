@@ -164,3 +164,10 @@ func registrationRejectsAnInvalidTrialCatalog(body: String) async throws {
     let client = RegistrationClient(transport: StubTransport { _ in (body, 200) })
     await #expect(throws: APIError.invalidResponse) { try await client.plans() }
 }
+
+@Test func registrationEmailStepRejectsMalformedAddressesBeforePassword() {
+    #expect(RegistrationRequest.validEmail("  Teste@Example.invalid "))
+    #expect(!RegistrationRequest.validEmail("t..e@example.invalid"))
+    #expect(!RegistrationRequest.validEmail("teste@local"))
+    #expect(!RegistrationRequest.validEmail("teste.@example.invalid"))
+}

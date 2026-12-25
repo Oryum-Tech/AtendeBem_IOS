@@ -112,7 +112,7 @@ struct OperationalQueueView: View {
         List {
             if app.user?.canReadAgenda == true { OperationalQueueSections(day: day).id(app.contextID) }
             else { RestrictedState() }
-        }.navigationTitle("Sala de espera").inlineTitle()
+        }.clinicList().navigationTitle("Sala de espera").inlineTitle()
     }
 }
 
@@ -164,7 +164,7 @@ struct RequestAppointmentConfirmationView: View {
             } else if let preparationError {
                 Section { Text(preparationError).foregroundStyle(.red); Text("Feche e abra novamente para conferir o paciente antes de solicitar a mensagem.") }
             } else { ProgressView("Conferindo paciente…") }
-        }.navigationTitle("Pedir confirmação").inlineTitle()
+        }.clinicList().navigationTitle("Pedir confirmação").inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() }.disabled(workflow?.busy == true) } }
             .interactiveDismissDisabled(workflow?.busy == true)
             .task(id: app.contextID) {

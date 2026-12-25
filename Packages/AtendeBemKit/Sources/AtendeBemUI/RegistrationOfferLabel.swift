@@ -13,7 +13,7 @@ struct RegistrationOfferLabel: View {
                 do {
                     let plans = try await app.registration.plans()
                     guard !Task.isCancelled else { return }
-                    offer = plans.first { $0.trialDias >= 14 && $0.semCartao }
+                    offer = plans.first { NativeClinicalPlans.supportsRegistration(planID: $0.id) && $0.trialDias >= 14 && $0.semCartao }
                 } catch { offer = nil }
             }
     }

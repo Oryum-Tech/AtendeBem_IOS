@@ -9,10 +9,21 @@ public struct TokenPair: Codable, Sendable, Equatable {
 public struct StoredSession: Codable, Sendable, Equatable {
     public let tokens: TokenPair
     public let savedAt: Date
+    public let environment: RuntimeEnvironment
 
-    public init(tokens: TokenPair, savedAt: Date = .now) {
+    public init(tokens: TokenPair, savedAt: Date = .now, environment: RuntimeEnvironment = .production) {
         self.tokens = tokens
         self.savedAt = savedAt
+        self.environment = environment
+    }
+
+    private enum CodingKeys: String, CodingKey { case tokens, savedAt, environment }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try values.decode(TokenPair.self, forKey: .tokens)
+        savedAt = try values.decode(Date.self, forKey: .savedAt)
+        // Existing installed sessions predate the environment field and belong only to production.
+        environment = try values.decodeIfPresent(RuntimeEnvironment.self, forKey: .environment) ?? .production
     }
 
     public var needsRefresh: Bool {
@@ -144,6 +155,7 @@ public struct Appointment: Decodable, Sendable, Identifiable {
     public let confirmacaoPedidaEm: String?
     public let confirmadoEm: String?
     public let confirmadoVia: String?
+    public let confirmadoCanal: String?
     public let liberacaoExcepcional: Bool?
     public let motivo: String?
 

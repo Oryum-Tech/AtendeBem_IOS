@@ -10,31 +10,53 @@ struct WeeklyAgendaSections: View {
     let openDay: (Date) -> Void
     @State private var expandedDays: Set<String> = []
 
+    private var checkedDays: [WeeklyAgendaDay] {
+        snapshot.days.filter { $0.appointments != nil }
+    }
+
     var body: some View {
         Section {
-            Text("\(snapshot.appointmentCount) agendamentos na semana").font(.headline)
+            if let lastDay = checkedDays.last {
+                VStack(alignment: .leading, spacing: 6) {
+                    if snapshot.unavailableDayCount > 0 {
+                        Label("Semana parcial · \(checkedDays.count) de \(snapshot.days.count) dias verificados",
+                              systemImage: "exclamationmark.triangle").font(.headline)
+                        Text("Último dia com dados · \(dateLabel(lastDay.date))")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Text("\(appointmentCount(snapshot.appointmentCount)) na semana").font(.headline)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                Label("Semana indisponível", systemImage: "exclamationmark.triangle").font(.headline)
+            }
             if snapshot.unavailableDayCount > 0 {
-                Label("Resumo parcial: \(snapshot.unavailableDayCount) dia(s) indisponível(is).", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                Text("Os dias sem resposta ficam fora da contagem. Atualize a semana antes de considerar esses horários livres.")
+                    .font(.subheadline)
             }
             if snapshot.namesUnavailable {
                 Label("Alguns nomes não puderam ser atualizados.", systemImage: "person.crop.circle.badge.exclamationmark")
             }
         } footer: {
-            Text("Segunda a domingo, em UTC−03:00. Atualize para buscar alterações. A duração soma os agendamentos, sem descontar sobreposições; não representa horários disponíveis.")
+            Text("Segunda a domingo, em UTC−03:00. A duração soma os agendamentos sem descontar sobreposições. Confira a disponibilidade na visão diária.")
         }
         ForEach(snapshot.days) { day in
             Section {
                 switch day.state {
                 case .unavailable(let explanation):
-                    Label("Dia indisponível", systemImage: "exclamationmark.triangle")
-                        .font(.headline)
-                    Text(explanation).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Dia indisponível", systemImage: "exclamationmark.triangle").font(.headline)
+                        Text(explanation).font(.subheadline).foregroundStyle(.secondary)
+                        UnavailableDayStripe().stroke(.secondary, lineWidth: 2)
+                            .frame(height: 10).clipped().accessibilityHidden(true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("agenda.week.unavailable.\(day.id)")
                 case .available(let appointments):
                     daySummary(day, appointments: appointments)
                     let matches = filtered(appointments)
                     if appointments.isEmpty {
-                        Text("Sem agendamentos cadastrados").foregroundStyle(.secondary)
+                        Text("Nenhum agendamento neste dia").foregroundStyle(.secondary)
                     } else if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if matches.isEmpty { Text("Nenhum resultado neste dia").foregroundStyle(.secondary) }
                         ForEach(matches) { appointment in appointmentLink(appointment) }
@@ -44,7 +66,7 @@ struct WeeklyAgendaSections: View {
                         })) {
                             ForEach(appointments) { appointment in appointmentLink(appointment) }
                         } label: {
-                            Text("Ver \(appointments.count) agendamentos").frame(minHeight: 44)
+                            Text("Ver \(appointmentCount(appointments.count))").frame(minHeight: 44)
                         }.accessibilityIdentifier("agenda.week.expand.\(day.id)")
                     }
                 }
@@ -68,9 +90,13 @@ struct WeeklyAgendaSections: View {
         return formatter.string(from: date)
     }
 
+    private func appointmentCount(_ count: Int) -> String {
+        count == 1 ? "1 agendamento" : "\(count) agendamentos"
+    }
+
     private func daySummary(_ day: WeeklyAgendaDay, appointments: [Appointment]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(appointments.count) agendamentos").font(.headline)
+            Text(appointmentCount(appointments.count)).font(.headline)
             if let minutes = day.bookedMinutes, minutes > 0 {
                 Text("\(minutes / 60) h \(minutes % 60) min de duração total").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -78,7 +104,7 @@ struct WeeklyAgendaSections: View {
             if cancelled > 0 { Text("\(cancelled) cancelados ou não compareceram").font(.subheadline).foregroundStyle(.secondary) }
             ProgressView(value: Double(appointments.count), total: Double(max(1, snapshot.days.compactMap { $0.appointments?.count }.max() ?? 1)))
                 .accessibilityLabel("Volume de agendamentos do dia")
-                .accessibilityValue("\(appointments.count) agendamentos")
+                .accessibilityValue(appointmentCount(appointments.count))
         }.accessibilityElement(children: .combine)
     }
 
@@ -95,5 +121,17 @@ struct WeeklyAgendaSections: View {
             let type = typeCatalog?.itens.first { $0.id == (appointment.canal == "teleconsulta" ? "telemedicina" : appointment.tipo) }
             AgendaAppointmentRow(appointment: appointment, patientName: snapshot.patientNames[appointment.pacienteId], typeColor: type.flatMap { Color(hex: $0.cor) }, typeLabel: type?.rotulo)
         }
+    }
+}
+
+/// A missing day must also differ from an empty day without relying on color.
+private struct UnavailableDayStripe: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: 8) {
+            path.move(to: CGPoint(x: x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+        }
+        return path
     }
 }

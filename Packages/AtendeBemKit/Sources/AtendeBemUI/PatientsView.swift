@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PatientsView: View {
     var action: ClinicalShortcut? = nil
+    var prescriptionInbox = false
     @Environment(AppState.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var search = ""
@@ -22,32 +23,58 @@ struct PatientsView: View {
 
     var body: some View {
         Group {
-            if app.user?.canReadPatients == true {
+            if app.user?.canReadPatients == true && (!prescriptionInbox || app.user?.canPrescribe == true) {
                 List {
+                    if prescriptionInbox {
+                        Section {
+                            NavigationLink { ProfessionalCertificateView() } label: {
+                                Label("Meu certificado digital", systemImage: "signature")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.muted)
+                            }
+                        }
+                    }
                     if filters.activeCount > 0 {
                         Section("Filtros aplicados") {
                             ForEach(filters.summary, id: \.self) { Text($0).font(.subheadline) }
                             Button("Limpar filtros") { applyFilters(.init()) }
                         }
                     }
-                    Section {
-                        ConnectionState(updatedAt: resource.updatedAt, error: resource.error, isLoading: resource.isLoading)
-                        if resource.error != nil { Button("Tentar novamente") { Task { await refresh() } } }
+                    if resource.isLoading || resource.error != nil {
+                        Section {
+                            ConnectionState(updatedAt: resource.updatedAt, error: resource.error, isLoading: resource.isLoading)
+                            if resource.error != nil { Button("Tentar novamente") { Task { await refresh() } } }
+                        }
                     }
                     if let result = resource.value {
-                        if let action {
-                            Section { Text("Escolha o paciente para \(action.patientPrompt).").foregroundStyle(.secondary) }
+                        Section {
+                            Label(app.clinicName, systemImage: "building.2").font(.subheadline)
+                            if result.truncado == true {
+                                Label("Resultados clínicos parciais. Refine a busca para ver outros pacientes.", systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                            }
+                            if let missingBirth = result.semNascimento, missingBirth > 0, filters.minimumAge != nil || filters.maximumAge != nil {
+                                Label("\(missingBirth) cadastros sem nascimento informado não entram na faixa etária.", systemImage: "person.crop.circle.badge.questionmark").foregroundStyle(.secondary)
+                            }
+                        } header: {
+                            Text("\(result.itens.count) nesta página · \(result.total) encontrados")
                         }
-                        Section("\(result.total) pacientes") {
+                        Section(prescriptionInbox ? "Escolha um paciente" : "Pacientes") {
                             if result.itens.isEmpty {
                                 ContentUnavailableView("Nenhum paciente retornado", systemImage: "person.crop.circle.badge.magnifyingglass", description: Text(filters.activeCount > 0 ? "Ajuste os filtros ou tente outra busca." : "Tente outro nome ou CPF."))
                             }
-                            ForEach(result.itens) { patient in
+                            let recent = search.isEmpty ? app.recentChartIDs : []
+                            let ordered = recent.compactMap { id in result.itens.first { $0.id == id } } + result.itens.filter { !recent.contains($0.id) }
+                            ForEach(ordered) { patient in
                                 NavigationLink {
-                                    if let action { ClinicalShortcutDestination(action: action, patientID: patient.id) }
+                                    if prescriptionInbox { PatientPrescriptionInbox(patientID: patient.id).id(patient.id) }
+                                    else if let action { ClinicalShortcutDestination(action: action, patientID: patient.id) }
                                     else { PatientDetailView(id: patient.id) }
+                                } label: {
+                                    VStack(alignment:.leading) {
+                                        if recent.contains(patient.id) { Text("Ficha recente").font(.caption).foregroundStyle(Brand.muted) }
+                                        PatientNameRow(patient: patient)
+                                    }
                                 }
-                                label: { PatientNameRow(patient: patient) }
+                                    .accessibilityIdentifier(prescriptionInbox ? "rx.patient" : "patients.row")
                             }
                         }
                         if result.total > 25 {
@@ -60,12 +87,6 @@ struct PatientsView: View {
                                     Button("Próxima") { page += 1 }.disabled(page * 25 >= result.total)
                                 }.buttonStyle(.bordered).controlSize(.large)
                             }
-                        }
-                        if result.truncado == true {
-                            Label("O serviço retornou parte dos resultados clínicos. Refine a busca; esta lista não representa todos os pacientes que podem corresponder.", systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                        }
-                        if let missingBirth = result.semNascimento, missingBirth > 0, filters.minimumAge != nil || filters.maximumAge != nil {
-                            Label("\(missingBirth) cadastros sem nascimento informado não entram na faixa etária.", systemImage: "person.crop.circle.badge.questionmark").foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -86,7 +107,7 @@ struct PatientsView: View {
                     }
                 }
             } else { RestrictedState() }
-        }.navigationTitle(action?.title ?? "Pacientes")
+        }.clinicList().navigationTitle(prescriptionInbox ? "Receitas" : (action?.title ?? "Pacientes"))
             .toolbar {
                 if app.user?.canReadPatients == true {
                     Button { showFilters = true } label: {
@@ -131,16 +152,48 @@ struct PatientDetailView: View {
 
     var body: some View {
         List {
-            Section {
-                ConnectionState(updatedAt: resource.updatedAt, error: resource.error, isLoading: resource.isLoading)
-                if resource.error != nil { Button("Tentar novamente") { Task { await refresh() } } }
+            if resource.isLoading || resource.error != nil {
+                Section {
+                    ConnectionState(updatedAt: resource.updatedAt, error: resource.error, isLoading: resource.isLoading)
+                    if resource.error != nil { Button("Tentar novamente") { Task { await refresh() } } }
+                }
             }
             if let patient = resource.value {
                 Section {
                     Text(patient.nome).font(.title2.bold()).textSelection(.enabled)
-                    if let cpf = patient.cpfMascarado { LabeledContent("CPF", value: cpf) }
+                    if app.user?.canRevealPatientCPF == true {
+                        PatientCPFRow(patientID: patient.id, maskedCPF: patient.cpfMascarado)
+                    } else if let cpf = patient.cpfMascarado {
+                        LabeledContent("CPF", value: cpf)
+                    }
                     if let birth = patient.nascimento { LabeledContent("Nascimento", value: formattedBirth(birth)) }
                     if patient.rascunho == true { Label("Cadastro em aberto", systemImage: "pencil.circle") }
+                }
+                if app.user?.canReadClinicalData == true {
+                    Section("Alergias e intolerâncias") {
+                        if app.user?.canRecordAllergy == true {
+                            Button("Registrar alergia ou intolerância") { showAllergy = true }
+                        }
+                        if let allergies = patient.alergias {
+                            if allergies.isEmpty {
+                                Text("Nenhuma alergia registrada nesta ficha.").foregroundStyle(.secondary)
+                            }
+                            ForEach(Array(allergies.enumerated()), id: \.offset) { _, allergy in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Label(allergy.substancia, systemImage: allergy.anafilaxia == true ? "exclamationmark.triangle" : "cross.case")
+                                        .font(.headline)
+                                    Text(allergy.tipo == "intolerancia" ? "Intolerância" : "Alergia")
+                                    Text("Severidade: \(allergy.severidade)")
+                                    if allergy.anafilaxia == true { Text("Histórico de anafilaxia").bold().foregroundStyle(.red) }
+                                    Text(allergy.reacao ?? "Reação não informada").foregroundStyle(.secondary)
+                                    if let source = allergy.fonte { Text("Fonte: \(source)").font(.caption).foregroundStyle(.secondary) }
+                                    ClinicalTimestamp(label: "Registrada em", value: allergy.criadoEm)
+                                }.padding(.vertical, 6)
+                            }
+                        } else {
+                            Text("Informação não disponível para esta consulta.").foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if app.user?.canReadClinicalData == true {
                     Section {
@@ -188,30 +241,6 @@ struct PatientDetailView: View {
                     if patient.telefone == nil && patient.email == nil { Text("Contato não disponível").foregroundStyle(.secondary) }
                 }
                 if app.user?.canReadClinicalData == true {
-                    Section("Alergias e intolerâncias") {
-                        if app.user?.canRecordAllergy == true {
-                            Button("Registrar alergia ou intolerância") { showAllergy = true }
-                        }
-                        if let allergies = patient.alergias {
-                            if allergies.isEmpty {
-                                Text("Nenhuma alergia registrada nesta ficha.").foregroundStyle(.secondary)
-                            }
-                            ForEach(Array(allergies.enumerated()), id: \.offset) { _, allergy in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Label(allergy.substancia, systemImage: allergy.anafilaxia == true ? "exclamationmark.triangle" : "cross.case")
-                                        .font(.headline)
-                                    Text(allergy.tipo == "intolerancia" ? "Intolerância" : "Alergia")
-                                    Text("Severidade: \(allergy.severidade)")
-                                    if allergy.anafilaxia == true { Text("Histórico de anafilaxia").bold().foregroundStyle(.red) }
-                                    Text(allergy.reacao ?? "Reação não informada").foregroundStyle(.secondary)
-                                    if let source = allergy.fonte { Text("Fonte: \(source)").font(.caption).foregroundStyle(.secondary) }
-                                    ClinicalTimestamp(label: "Registrada em", value: allergy.criadoEm)
-                                }.padding(.vertical, 6)
-                            }
-                        } else {
-                            Text("Informação não disponível para esta consulta.").foregroundStyle(.secondary)
-                        }
-                    }
                     if let conditions = patient.condicoes, !conditions.isEmpty {
                         Section("Condições registradas") {
                             ForEach(Array(conditions.enumerated()), id: \.offset) { _, condition in Text(condition) }
@@ -230,7 +259,7 @@ struct PatientDetailView: View {
                     if history.error != nil { Button("Atualizar histórico") { Task { await refreshHistory() } } }
                 }
             }
-        }.navigationTitle("Paciente")
+        }.clinicList().navigationTitle("Paciente")
             .toolbar {
                 if app.user?.canEditPatient == true && resource.value != nil {
                     Button("Editar cadastro") { showEdit = true }
@@ -247,7 +276,11 @@ struct PatientDetailView: View {
             .refreshable { await refresh() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                let scope = app.contextID
                 await refresh()
+                if !Task.isCancelled, app.contextID == scope, resource.value?.id == id, resource.error == nil {
+                    app.recentChartIDs = Array(([id] + app.recentChartIDs.filter { $0 != id }).prefix(5))
+                }
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     await refresh()
@@ -273,4 +306,5 @@ struct PatientDetailView: View {
         guard pieces.count == 3 else { return value }
         return "\(pieces[2])/\(pieces[1])/\(pieces[0])"
     }
+
 }

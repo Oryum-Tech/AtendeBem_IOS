@@ -57,6 +57,11 @@ struct PatientFiltersView: View {
                 } footer: { Text("Refine a busca com os registros disponíveis. Estes filtros não substituem a revisão do prontuário.") }
             }
             if let validationError { Section { Label(validationError, systemImage: "exclamationmark.circle").foregroundStyle(.red) } }
+            if case .success(let value) = validated, value.activeCount > 0 {
+                Section("Ao aplicar") {
+                    ForEach(value.summary, id: \.self) { Text($0).font(.subheadline) }
+                }
+            }
             Section {
                 Button("Limpar filtros") { draft = .init(); minimumAge = ""; maximumAge = "" }
                     .disabled(draft.activeCount == 0 && minimumAge.isEmpty && maximumAge.isEmpty)

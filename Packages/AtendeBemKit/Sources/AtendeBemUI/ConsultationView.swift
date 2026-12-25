@@ -256,7 +256,7 @@ struct ConsultationView: View {
                     }.disabled(workflow.isBusy || app.user?.canWriteClinicalDraft != true)
                         .accessibilityIdentifier("consultation.confirm")
                 } footer: { Text("A versão do servidor será conferida novamente antes do envio. Evite editar esta mesma consulta em outro dispositivo durante a confirmação.") }
-            }.navigationTitle("Revisar evolução").inlineTitle()
+            }.clinicList().navigationTitle("Revisar evolução").inlineTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Voltar à edição") { workflow.cancelReview() }.disabled(workflow.isBusy) } }
                 .interactiveDismissDisabled(workflow.isBusy)
         }
@@ -294,7 +294,7 @@ struct ConsultationView: View {
                 Section {
                     NavigationLink("Conferir evoluções do paciente") { MedicalRecordView(patient: patient) }
                 } footer: { Text("Suas anotações desta tela permanecem preservadas enquanto você consulta o histórico.") }
-            }.navigationTitle("Comparar versões").inlineTitle()
+            }.clinicList().navigationTitle("Comparar versões").inlineTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Continuar conferindo depois") { showComparison = false } } }
                 .confirmationDialog("Substituir o texto desta tela?", isPresented: $confirmUseServer, titleVisibility: .visible) {
                     Button("Usar versão do servidor", role: .destructive) { workflow.useServerVersion(); showComparison = false }

@@ -80,44 +80,10 @@ public struct PatientInput: Encodable, Sendable {
     public var telefone: String?
     public var email: String?
     public var termoCadastroAceito: Bool?
-    public var endereco: AddressInput?
     public init(name: String, cpf: String? = nil, birth: String? = nil, phone: String? = nil,
-                email: String? = nil, nursingTerm: Bool? = nil, address: AddressInput? = nil) {
+                email: String? = nil, nursingTerm: Bool? = nil) {
         nome = name; self.cpf = cpf; nascimento = birth; telefone = phone
-        self.email = email; termoCadastroAceito = nursingTerm; endereco = address
-    }
-}
-
-/// Endereço enviado ao servidor. Só leva os campos preenchidos e válidos (UF com 2
-/// letras, CEP 00000-000), como o cadastro da web; vazio inteiro vira `nil`, porque o
-/// PATCH atual não apaga um endereço já salvo.
-public struct AddressInput: Encodable, Sendable, Equatable {
-    public var logradouro: String?
-    public var numero: String?
-    public var complemento: String?
-    public var bairro: String?
-    public var cidade: String?
-    public var uf: String?
-    public var cep: String?
-
-    public init?(street: String, number: String, complement: String, district: String,
-                 city: String, state: String, zip: String) {
-        func clean(_ value: String) -> String? {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        logradouro = clean(street); numero = clean(number); complemento = clean(complement)
-        bairro = clean(district); cidade = clean(city)
-        let uf = clean(state)?.uppercased()
-        self.uf = uf?.count == 2 && uf?.allSatisfy(\.isLetter) == true ? uf : nil
-        let zipValue = clean(zip)
-        self.cep = zipValue.flatMap { $0.range(of: #"^\d{5}-?\d{3}$"#, options: .regularExpression) != nil ? $0 : nil }
-        if [logradouro, numero, complemento, bairro, cidade, self.uf, cep].allSatisfy({ $0 == nil }) { return nil }
-    }
-
-    /// Endereço que a farmácia aceita numa receita controlada: rua, número, cidade e UF.
-    public var isCompleteForPrescription: Bool {
-        logradouro != nil && numero != nil && cidade != nil && uf != nil
+        self.email = email; termoCadastroAceito = nursingTerm
     }
 }
 
@@ -136,6 +102,7 @@ public struct AllergyInput: Encodable, Sendable {
 public enum WorkspacePolicy {
     public static func tabs(_ saved: [String], user: User) -> [String] {
         let allowed = ["today"] + (user.canReadAgenda ? ["agenda"] : []) + (user.canReadPatients ? ["patients"] : [])
+            + (user.canReadPatients && user.canPrescribe ? ["prescriptions"] : [])
         var tabs = saved.filter { allowed.contains($0) }.reduce(into: [String]()) { result, item in
             if !result.contains(item) { result.append(item) }
         }

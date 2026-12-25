@@ -181,6 +181,7 @@ public struct Prescription: Decodable, Sendable, Identifiable {
     public let assinatura: DocumentSignature?
     public let procedencia: String?
     public let podeEnviar: Bool?
+    public let enviosCount: Int?
     public let orientacoes: String?
     public let justificativaAlergia: String?
 }

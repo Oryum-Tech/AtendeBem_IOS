@@ -4,6 +4,7 @@ import Foundation
 public struct TodayOverview: Sendable {
     public let isCurrentDay: Bool
     public let nextAppointment: Appointment?
+    public let pendingAppointments: [Appointment]
     public let previewAppointments: [Appointment]
     public let hasMoreAppointments: Bool
     public let hasUnusableAppointments: Bool
@@ -12,6 +13,7 @@ public struct TodayOverview: Sendable {
         isCurrentDay = loadedDay == ClinicClock.day(now)
         guard isCurrentDay else {
             nextAppointment = nil
+            pendingAppointments = []
             previewAppointments = []
             hasMoreAppointments = false
             hasUnusableAppointments = false
@@ -33,6 +35,9 @@ public struct TodayOverview: Sendable {
         let upcomingStates: Set<String> = ["scheduled", "pending", "confirmed"]
         let next = dated.first { $0.1 >= now && upcomingStates.contains($0.0.status) }?.0
         nextAppointment = next
+        pendingAppointments = Array(dated.filter {
+            $0.0.id != next?.id && $0.1 >= now && $0.0.status == "pending" && $0.0.confirmadoEm == nil
+        }.prefix(3).map { $0.0 })
         let remaining = dated.map(\.0).filter { $0.id != next?.id }
         previewAppointments = Array(remaining.prefix(max(0, previewLimit)))
         hasMoreAppointments = remaining.count > previewAppointments.count

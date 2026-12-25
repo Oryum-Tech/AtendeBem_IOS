@@ -18,8 +18,23 @@ struct PrivacySupportView: View {
                 Text("Ao gerar um resumo para preparar a consulta, o serviço consulta o prontuário autorizado e pode enviar fatos estruturados aos provedores de IA. A geração depende da sua autorização nessa tela. O resumo não é salvo automaticamente como evolução; fatos e trechos originais são apresentados para conferência.")
                 ServiceLink("Privacidade da Anthropic", systemImage: "arrow.up.right.square", address: "https://www.anthropic.com/legal/privacy")
                 ServiceLink("Privacidade do Google", systemImage: "arrow.up.right.square", address: "https://policies.google.com/privacy")
-                Text("Mensagens da equipe são enviadas aos serviços da clínica. Publicações e interações na comunidade são compartilhadas conforme a visibilidade selecionada. Não publique informações que identifiquem pacientes.")
+                Text("Comunidade e mensagens entre usuários não estão disponíveis nesta versão para iOS. As informações da política geral sobre esses módulos se aplicam aos serviços em que eles estiverem disponíveis.")
                 Text("Ao sair da conta, o aplicativo remove sua sessão e os dados carregados da interface. Isso não exclui sua conta nem os registros mantidos pela clínica.")
+            }
+            Section("Instalações de teste") {
+                Text("Ao escolher entrar, criar conta ou recuperar acesso em uma instalação de teste, o aplicativo envia ao AtendeBem um comprovante assinado pela App Store. Ele contém informações do aplicativo, ambiente, datas e identificadores técnicos e serve para verificar a instalação. Esse comprovante não substitui seu login nem confirma uma compra.")
+                Text("O ambiente de teste é identificado no aplicativo e deve usar apenas dados fictícios. Conta, dados, consentimentos, preferências, compras e protocolos de exclusão ficam separados dos da conta principal, sem transferência automática entre eles.")
+                Text("O acompanhamento da exclusão identifica a conta principal ou de teste. A confirmação se refere somente à conta do ambiente indicado nesse protocolo.")
+            }
+            Section("Compras pela App Store") {
+                Text("Antes de comprar, confira o preço e o período apresentados pela Apple. O AtendeBem recebe a transação assinada para conferir a assinatura e associar o acesso à sua conta e à clínica. O aplicativo não recebe o número do cartão ou as credenciais de pagamento usadas na App Store.")
+                Text("Identificadores de compras pendentes ficam protegidos no Keychain deste aparelho para reconciliação. A confirmação da Apple e a liberação do acesso pelo serviço são etapas distintas. Use Restaurar compras para conferir o acesso sem comprar novamente.")
+                ServiceLink("Gerenciar assinaturas Apple", systemImage: "creditcard", address: "https://apps.apple.com/account/subscriptions")
+            }
+            Section("Excluir sua conta") {
+                Text("Em Mais → Configurações → Minha conta → Excluir minha conta, você pode solicitar a exclusão diretamente ao serviço, confirmando a identidade já existente. Não é necessário criar outra conta, adicionar uma senha, telefonar ou enviar e-mail.")
+                Text("O protocolo e sua credencial privada ficam protegidos no Keychain deste aparelho, separados da sessão, para acompanhar o pedido mesmo após sair da conta. Na tela de entrada, use Acompanhar exclusão da conta. Pedido recebido e exclusão concluída são estados diferentes.")
+                Text("Excluir a conta não cancela assinaturas Apple nem apaga automaticamente os prontuários dos pacientes ou registros de terceiros. As retenções aplicáveis permanecem sob responsabilidade dos serviços e das clínicas.")
             }
             Section("Políticas do serviço") {
                 ServiceLink("Política de privacidade", systemImage: "hand.raised", address: "https://www.atendebem.io/legal/privacidade")

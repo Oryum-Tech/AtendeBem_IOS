@@ -79,10 +79,19 @@ public enum AppointmentConfirmationState: Sendable, Equatable {
         case .notRequested: "Confirmação ainda não solicitada"
         case .awaiting: "Aguardando confirmação do paciente"
         case .noConfirmation: "Sem confirmação registrada após 24 h"
-        case .patient: "Confirmado pelo paciente"
+        case .patient: "Paciente confirmou que vem"
         case .team: "Confirmação registrada pela equipe"
         case .unknownOrigin: "Confirmado · origem não informada"
         case .invalidRequestDate: "Pedido com data indisponível"
+        }
+    }
+    /// A response expresses intent to attend; it does not register arrival.
+    public func label(channel: String?) -> String {
+        guard self == .patient else { return label }
+        switch channel {
+        case "whatsapp": return "\(label) pelo WhatsApp"
+        case "portal": return "\(label) pelo portal"
+        default: return label
         }
     }
     public static func resolve(_ appointment: Appointment, now: Date = .now) -> Self? {

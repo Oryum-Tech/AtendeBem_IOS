@@ -16,8 +16,10 @@ struct TodayView: View {
     @State private var agendaContext: UUID?
     @State private var loadedDay: String?
     @State private var currentDate = Date.now
-    @State private var queueRefresh = 0
+    @State private var isVisible = false
     @State private var showsAllContinuations = false
+    @State private var showClinics = false
+    @State private var showPreferences = false
 
     private var day: String { ClinicClock.day(currentDate) }
     private var canReadAgenda: Bool { app.user?.canReadAgenda == true }
@@ -37,17 +39,36 @@ struct TodayView: View {
     var body: some View {
         List {
             Section {
-                HomeContextHeader(name: app.user?.nome, clinicName: app.clinicName, date: currentDate)
+                VStack(alignment: .leading, spacing: 4) {
+                    HomeContextHeader(name: app.user?.nome, clinicName: app.clinicName, date: currentDate)
+                    Text(showsAgenda && overview?.nextAppointment != nil ? "Próximo atendimento" : "Hoje")
+                        .font(.largeTitle.weight(.heavy)).tracking(-1).foregroundStyle(Brand.ink)
+                }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
+            if showsAgenda { nextAppointment }
+            if showsAgenda, app.user?.canConfirmAppointment == true,
+               let snapshot = visibleAgenda, let overview, !overview.pendingAppointments.isEmpty {
+                Section("Precisa de você") {
+                    ForEach(overview.pendingAppointments) { pending in
+                        NavigationLink { appointmentDetail(pending, snapshot: snapshot) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(snapshot.patientNames[pending.pacienteId] ?? "Nome indisponível").font(.headline)
+                                Text("Agendamento pendente · " + (pending.startDate.map { ClinicClock.time($0) } ?? "Horário indisponível"))
+                                    .font(.subheadline).foregroundStyle(Brand.muted)
+                            }.padding(.vertical, 8).accessibilityElement(children: .combine)
+                        }.accessibilityIdentifier("home.pending")
+                    }
+                }.textCase(nil)
+            }
+            consultationContinuations
             if preferences.homeWidgets.contains(.clinicalShortcuts), !visibleActions.isEmpty {
-                Section("O que você precisa fazer?") {
+                Section("Ações frequentes") {
                     HomeActionGrid(actions: visibleActions, selectedAction: $selectedAction)
                 }
             }
-            consultationContinuations
-            if showsAgenda { nextAppointment }
+            if canReadAgenda && (showsAgenda || preferences.homeWidgets.contains(.waitingQueue)) { agendaActions }
             if app.user?.containsAnyRole(["recepcao"]) == true { receptionActions }
-            if app.user?.canUseLARI == true {
+            if app.user?.canUseLARI == true && !(preferences.homeWidgets.contains(.clinicalShortcuts) && visibleActions.contains(.lari)) {
                 Section {
                     NavigationLink { LARIChatView() } label: {
                         HomeLARILabel(financialOnly: app.user?.canReadFinancialReports == true && app.user?.canReadClinicalData != true)
@@ -55,10 +76,6 @@ struct TodayView: View {
                 }
             }
             if app.user?.canReadFinancialReports == true { managementActions }
-            if showsAgenda { agendaPreview }
-            if canReadAgenda && preferences.homeWidgets.contains(.waitingQueue) {
-                OperationalQueueSections(day: day, refreshTrigger: queueRefresh).id(app.contextID)
-            }
             if !canReadAgenda && app.user?.canReadClinicalData != true && app.user?.canReadFinancialReports != true {
                 Section {
                     Text("As áreas disponíveis respeitam seu perfil nesta clínica.").foregroundStyle(.secondary)
@@ -66,17 +83,32 @@ struct TodayView: View {
                 }
             }
         }
-        .navigationTitle("Hoje")
+        .clinicList()
+        .navigationTitle("Hoje").inlineTitle()
+        #if os(iOS)
+        .listSectionSpacing(18)
+        #endif
         .navigationDestination(item: $selectedAction) { action in
             if action == .lari { LARIChatView() }
             else { PatientsView(action: action) }
         }
         .toolbar {
-            if app.clinics.count > 1 {
-                NavigationLink { ClinicsView() } label: { Label("Trocar clínica", systemImage: "building.2") }
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 9) { ClinicMark(width: 32).accessibilityHidden(true); Text("AtendeBem").font(.headline.weight(.heavy)).foregroundStyle(Brand.ink) }
             }
-            NavigationLink { WorkspaceCustomizationView() } label: { Label("Personalizar início", systemImage: "slider.horizontal.3") }
+            ToolbarItemGroup(placement: .automatic) {
+                NavigationLink { MoreView() } label: { Label("Buscar uma função", systemImage: "magnifyingglass") }
+                NavigationLink { AccountView() } label: { Label("Minha conta", systemImage: "person.crop.circle") }
+                Menu {
+                    if app.clinics.count > 1 {
+                        Button { showClinics = true } label: { Label("Trocar clínica", systemImage: "building.2") }
+                    }
+                    Button { showPreferences = true } label: { Label("Personalizar início", systemImage: "slider.horizontal.3") }
+                } label: { Label("Opções", systemImage: "ellipsis") }
+            }
         }
+        .navigationDestination(isPresented: $showClinics) { ClinicsView() }
+        .navigationDestination(isPresented: $showPreferences) { WorkspaceCustomizationView() }
         .sheet(item: $presentedForm) { form in
             NavigationStack {
                 switch form {
@@ -86,13 +118,22 @@ struct TodayView: View {
             }
         }
         .refreshable { await refresh() }
-        .task(id: scenePhase) { await keepClockCurrent() }
-        .task(id: "\(app.contextID)-\(day)-\(scenePhase)-\(showsAgenda)") {
-            guard scenePhase == .active, showsAgenda else { return }
-            await refresh(refreshQueue: false)
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                await refresh(refreshQueue: false)
+        .onAppear { currentDate = .now; isVisible = true }
+        .onDisappear { isVisible = false }
+        .task(id: "\(scenePhase)-\(isVisible)") { await keepClockCurrent() }
+        .task(id: "\(app.contextID)-\(day)-\(scenePhase)-\(isVisible)-\(showsAgenda)") {
+            guard scenePhase == .active, isVisible, showsAgenda else { return }
+            let context = app.contextID
+            let requestedDay = day
+            await refresh()
+            while !Task.isCancelled, app.contextID == context, showsAgenda,
+                  let interval = AgendaRefreshPolicy.pollingInterval(day: requestedDay, now: .now,
+                      isVisible: isVisible, isActive: scenePhase == .active) {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                guard !Task.isCancelled, app.contextID == context, day == requestedDay, showsAgenda,
+                      AgendaRefreshPolicy.pollingInterval(day: requestedDay, now: .now,
+                          isVisible: isVisible, isActive: scenePhase == .active) != nil else { return }
+                await refresh()
             }
         }
         .onChange(of: app.contextID) { _, _ in
@@ -120,14 +161,14 @@ struct TodayView: View {
                     .accessibilityIdentifier("home.otherContinuations")
                 }
             } header: { Text("Continue de onde parou") } footer: {
-                Text("Somente nesta sessão. Salve as anotações antes de encerrar o aplicativo, sair da conta ou trocar de clínica. Retomar não envia nem confirma uma evolução.")
+                Text("Retomar abre as anotações desta sessão. Salve as alterações antes de fechar o app, sair da conta ou trocar de clínica.")
             }
         }
     }
 
     private func continuation(_ session: ConsultationSessionStore.Entry) -> some View {
         NavigationLink { ContinueConsultationView(sessionID: session.id) } label: {
-            HomeContinuationLabel(patientName: session.patientName, status: session.status)
+            HomeContinuationLabel(session: session)
         }
         .disabled(session.workflow.isBusy)
         .accessibilityHint("Abre as anotações desta consulta sem enviar ou confirmar uma evolução.")
@@ -142,10 +183,17 @@ struct TodayView: View {
                         appointmentDetail(appointment, snapshot: snapshot)
                     } label: {
                         HomeAppointmentFocus(appointment: appointment, patientName: snapshot.patientNames[appointment.pacienteId])
-                    }.accessibilityIdentifier("home.nextAppointment")
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .accessibilityIdentifier("home.nextAppointment")
+                    if let confirmation = AppointmentConfirmationState.resolve(appointment) {
+                        Label(confirmation.label, systemImage: "calendar.badge.clock")
+                            .font(.subheadline).foregroundStyle(Brand.muted)
+                    }
                     if app.user?.canReadPatients == true {
                         NavigationLink { PatientDetailView(id: appointment.pacienteId) } label: {
-                            Label("Ver ficha do paciente", systemImage: "person.text.rectangle")
+                            Label("Conferir ficha do paciente", systemImage: "person.text.rectangle")
                         }
                         .accessibilityHint("Abre a ficha de \(snapshot.patientNames[appointment.pacienteId] ?? "quem está neste agendamento") para conferir os dados disponíveis ao seu perfil.")
                         .accessibilityIdentifier("home.nextPatient")
@@ -162,7 +210,7 @@ struct TodayView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if agenda.error == nil {
-                        Button("Atualizar identificação dos pacientes") { Task { await refresh(refreshQueue: false) } }
+                        Button("Atualizar identificação dos pacientes") { Task { await refresh() } }
                             .disabled(agenda.isLoading)
                             .accessibilityIdentifier("home.retryPatientNames")
                     }
@@ -178,7 +226,12 @@ struct TodayView: View {
                 Button("Atualizar agenda") { Task { await refresh() } }
                     .disabled(agenda.isLoading)
             }
-            if app.user?.canConfirmAppointment == true && app.user?.containsAnyRole(["recepcao"]) != true {
+        }
+    }
+
+    private var agendaActions: some View {
+        Section("Agenda e fila") {
+            if showsAgenda && app.user?.canConfirmAppointment == true && app.user?.containsAnyRole(["recepcao"]) != true {
                 Button { presentedForm = .appointment } label: { Label("Agendar atendimento", systemImage: "calendar.badge.plus") }
                     .accessibilityIdentifier("home.createAppointment")
             }
@@ -187,10 +240,10 @@ struct TodayView: View {
             }
             .accessibilityHint("Abre a sala de espera com a ordem informada pela clínica.")
             .accessibilityIdentifier("home.waitingRoom")
-            NavigationLink { AgendaView() } label: { Label("Ver agenda completa", systemImage: "calendar") }
-                .accessibilityIdentifier("home.fullAgenda")
-        } header: { Text("Próximo agendamento") } footer: {
-            Text("Por horário, no recorte disponível para seu perfil. A ordem de atendimento é acompanhada na sala de espera.")
+            if !preferences.destinations.contains(.agenda) {
+                NavigationLink { AgendaView() } label: { Label("Ver agenda completa", systemImage: "calendar") }
+                    .accessibilityIdentifier("home.fullAgenda")
+            }
         }
     }
 
@@ -203,7 +256,6 @@ struct TodayView: View {
             if app.user?.canCreatePatient == true {
                 Button { presentedForm = .patient } label: { Label("Cadastrar paciente", systemImage: "person.badge.plus") }
             }
-            NavigationLink { TeamChatView() } label: { Label("Falar com a equipe", systemImage: "bubble.left.and.bubble.right") }
         }
     }
 
@@ -216,31 +268,13 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder private var agendaPreview: some View {
-        if let snapshot = visibleAgenda, let overview, !overview.previewAppointments.isEmpty {
-            Section {
-                ForEach(overview.previewAppointments) { appointment in
-                    NavigationLink { appointmentDetail(appointment, snapshot: snapshot) } label: {
-                        AgendaAppointmentRow(appointment: appointment, patientName: snapshot.patientNames[appointment.pacienteId])
-                    }
-                }
-                if overview.hasMoreAppointments {
-                    NavigationLink { AgendaView() } label: {
-                        Label("Ver os demais agendamentos", systemImage: "calendar")
-                    }
-                }
-            } header: { Text(overview.nextAppointment == nil ? "Agenda de hoje" : "Mais na agenda de hoje") }
-        }
-    }
-
     private func appointmentDetail(_ appointment: Appointment, snapshot: AgendaSnapshot) -> some View {
         AppointmentDetailView(id: appointment.id, patientName: snapshot.patientNames[appointment.pacienteId],
                               expectedPatientID: appointment.pacienteId, expectedProfessionalID: appointment.profissionalId)
     }
 
-    private func refresh(refreshQueue: Bool = true) async {
-        guard canReadAgenda else { return }
-        if refreshQueue { queueRefresh += 1 }
+    private func refresh() async {
+        guard !Task.isCancelled, scenePhase == .active, isVisible, app.phase == .ready, canReadAgenda else { return }
         guard showsAgenda else { return }
         let today = ClinicClock.day(.now)
         let reset = agendaContext != app.contextID || loadedDay != today
@@ -250,16 +284,12 @@ struct TodayView: View {
     }
 
     private func keepClockCurrent() async {
-        guard scenePhase == .active else { return }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = ClinicClock.timeZone
-        while !Task.isCancelled {
+        while !Task.isCancelled, scenePhase == .active, isVisible {
             let now = Date.now
             currentDate = now
-            // Wake at midnight even when the 30-second tick straddles clinic days.
-            let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
-            let interval = min(30, max(0.1, midnight?.timeIntervalSince(now) ?? 30))
-            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+            guard let untilMidnight = AgendaRefreshPolicy.secondsUntilNextClinicDay(now: now,
+                isVisible: isVisible, isActive: scenePhase == .active) else { return }
+            do { try await Task.sleep(for: .seconds(min(15, untilMidnight))) } catch { return }
         }
     }
 }

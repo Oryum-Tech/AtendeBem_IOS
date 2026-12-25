@@ -27,7 +27,7 @@ struct PatientClinicalChartView: View {
                     PatientHistorySection(patientID: patient.id)
                 }
             } else { RestrictedState() }
-        }.navigationTitle("Dados do prontuário").inlineTitle()
+        }.clinicList().navigationTitle("Dados do prontuário").inlineTitle()
             .task(id: patient.id) { await load() }
             .refreshable { await load() }
     }
