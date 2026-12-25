@@ -220,6 +220,9 @@ struct PrescriptionItemSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(item.medicamento).font(.headline)
+            if let presentation = [item.concentracao, item.formaFarmaceutica].compactMap({ $0?.trimmedOrNil }).joined(separator: " · ").trimmedOrNil {
+                Text(presentation).font(.subheadline).foregroundStyle(.secondary)
+            }
             Text(item.posologia)
             if let quantity = item.quantidade { Text("Quantidade: \(quantity)") }
             if let dose = item.dose { Text("Dose: \(dose)") }

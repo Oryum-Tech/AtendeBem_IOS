@@ -81,6 +81,9 @@ struct PrescriptionForm: View {
     @State private var allergies = RemoteResource<[Allergy]>()
     @State private var items: [PrescriptionItem] = []
     @State private var medicine = ""
+    @State private var catalogMatch: MedicineMatch?
+    @State private var concentration = ""
+    @State private var pharmaceuticalForm = ""
     @State private var dosage = ""
     @State private var quantity = ""
     @State private var guidance = ""
@@ -104,8 +107,19 @@ struct PrescriptionForm: View {
                     Text("Controle especial").tag("controle_especial")
                     Text("Antimicrobiano").tag("antimicrobiano")
                 }
-                MedicineLookup(medicine: $medicine)
-                TextField("Posologia", text: $dosage, axis: .vertical)
+                MedicineLookup(medicine: $medicine) { match in
+                    catalogMatch = match
+                    concentration = match.concentracao ?? ""
+                    pharmaceuticalForm = match.formaFarmaceutica ?? ""
+                }
+                .onChange(of: medicine) { _, novo in
+                    // Trocou o produto depois de escolher no catálogo: a categoria
+                    // regulatória era daquele produto e não vale para o novo texto.
+                    if let match = catalogMatch, match.nomeProduto != novo { catalogMatch = nil }
+                }
+                TextField("Concentração (ex.: 90 mg)", text: $concentration)
+                TextField("Forma farmacêutica (ex.: comprimido revestido)", text: $pharmaceuticalForm)
+                TextField("Posologia: como usar (ex.: 1 comprimido ao dia por 7 dias)", text: $dosage, axis: .vertical)
                 TextField("Quantidade", text: $quantity)
                 TextField("Orientações gerais", text: $guidance, axis: .vertical)
             }
@@ -123,8 +137,11 @@ struct PrescriptionForm: View {
                 }
                 Button("Adicionar medicamento à receita") {
                     guard let medicine = medicine.trimmedOrNil, let dosage = dosage.trimmedOrNil else { return }
-                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank))
+                    items.append(PrescriptionItem(medicamento: medicine, posologia: dosage, quantidade: quantity.nilIfBlank,
+                                                  concentracao: concentration.trimmedOrNil, formaFarmaceutica: pharmaceuticalForm.trimmedOrNil,
+                                                  categoriaRegulatoria: catalogMatch?.categoriaRegulatoria))
                     self.medicine = ""; self.dosage = ""; quantity = ""
+                    concentration = ""; pharmaceuticalForm = ""; catalogMatch = nil
                 }.disabled(medicine.trimmedOrNil == nil || dosage.trimmedOrNil == nil || !outcome.canSubmit)
             }
             if allergies.isLoading { ProgressView("Conferindo alergias…") }
