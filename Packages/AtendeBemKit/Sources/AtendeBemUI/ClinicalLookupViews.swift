@@ -3,10 +3,18 @@ import SwiftUI
 
 struct MedicineLookup: View {
     @Binding var medicine: String
+    /// Chamado ao escolher uma apresentação do catálogo, para o formulário guardar
+    /// concentração, forma farmacêutica e categoria junto com o nome. Sem isso o item
+    /// ia para a receita só com o nome, e a farmácia recusa o documento.
+    var onSelect: ((MedicineMatch) -> Void)?
     @Environment(AppState.self) private var app
     @State private var result = RemoteResource<MedicineSearch>()
     @State private var selectedName: String?
     private var query: String { medicine.trimmingCharacters(in: .whitespacesAndNewlines) }
+    init(medicine: Binding<String>, onSelect: ((MedicineMatch) -> Void)? = nil) {
+        _medicine = medicine
+        self.onSelect = onSelect
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Medicamento", text: $medicine)
@@ -16,9 +24,13 @@ struct MedicineLookup: View {
                 ForEach(result.value?.itens ?? []) { item in
                     Button {
                         selectedName = item.nomeProduto; medicine = item.nomeProduto; result.clear()
+                        onSelect?(item)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.nomeProduto).font(.subheadline.bold())
+                            if let presentation = [item.concentracao, item.formaFarmaceutica].compactMap({ $0?.trimmedOrNil }).joined(separator: " · ").trimmedOrNil {
+                                Text(presentation).font(.caption)
+                            }
                             if let active = item.principioAtivo { Text(active).font(.caption) }
                             if let company = item.empresa { Text(company).font(.caption).foregroundStyle(.secondary) }
                             Text("Situação: \(item.situacao)").font(.caption).foregroundStyle(.secondary)
