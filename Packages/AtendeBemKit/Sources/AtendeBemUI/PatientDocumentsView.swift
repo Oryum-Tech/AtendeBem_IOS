@@ -120,6 +120,7 @@ struct ClinicalDocumentDetailView: View {
         let id, address: String
     }
     @State private var dispatchChoice: DispatchChoice?
+    @State private var editingPatientAddress = false
 
     var body: some View {
         List {
@@ -207,6 +208,19 @@ struct ClinicalDocumentDetailView: View {
                 } footer: {
                     Text("A atualização só consulta o documento. Não repete a assinatura ou o envio.")
                 }
+                if kind == .prescription, let error = review.error, error.localizedCaseInsensitiveContains("endereço completo") {
+                    Section {
+                        if error.localizedCaseInsensitiveContains("endereço completo do paciente") {
+                            Button { editingPatientAddress = true } label: { Label("Preencher endereço do paciente", systemImage: "house") }
+                                .disabled(app.user?.canEditPatient != true)
+                        }
+                        if error.localizedCaseInsensitiveContains("endereço completo do prescritor") {
+                            NavigationLink { ClinicSettingsView() } label: { Label("Preencher endereço da clínica", systemImage: "building.2") }
+                        }
+                    } header: { Text("Completar dados exigidos pela farmácia") } footer: {
+                        Text("Depois de salvar, toque em Atualizar documento e assine de novo.")
+                    }
+                }
             } else { ProgressView("Abrindo documento…") }
         }
         .clinicList()
@@ -226,6 +240,9 @@ struct ClinicalDocumentDetailView: View {
             await recoverSessionIfNeeded()
         }
         .onChange(of: app.contextID) { _, _ in review?.invalidate() }
+        .sheet(isPresented: $editingPatientAddress) {
+            NavigationStack { PatientAddressEditor(patientID: patient.id) }
+        }
     }
 
     private func summary(_ document: ClinicalDocumentSnapshot, _ review: DocumentReview) -> some View {
@@ -509,5 +526,25 @@ struct PatientPrescriptionInbox: View {
             let items = try await ClinicalDocuments.list(api: app.api, kind: .prescription, patientID: patientID)
             return PrescriptionInboxData(patient: patient, documents: items)
         }
+    }
+}
+
+/// Abre o cadastro completo do paciente para editar (inclusive o endereço) a partir
+/// de um documento. A lista de documentos traz só o resumo do paciente; sem o
+/// cadastro completo o formulário não teria o endereço já salvo para conferir.
+struct PatientAddressEditor: View {
+    let patientID: String
+    @Environment(AppState.self) private var app
+    @State private var resource = RemoteResource<Patient>()
+    var body: some View {
+        Group {
+            if let patient = resource.value { PatientForm(patient: patient) {} }
+            else if let error = resource.error {
+                RetryState(title: "Não foi possível abrir o cadastro", detail: error) { Task { await load() } }
+            } else { ProgressView("Abrindo cadastro…") }
+        }.task { await load() }
+    }
+    private func load() async {
+        await resource.load(app: app) { try await app.api.get(["pacientes", patientID]) }
     }
 }

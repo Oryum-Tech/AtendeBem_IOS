@@ -174,6 +174,14 @@ extension View {
         #endif
     }
 
+    @ViewBuilder func numericTextInput() -> some View {
+        #if os(iOS)
+        self.keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+        #else
+        self.autocorrectionDisabled()
+        #endif
+    }
+
     @ViewBuilder func otpInput() -> some View {
         #if os(iOS)
         self.keyboardType(.numberPad).textContentType(.oneTimeCode)

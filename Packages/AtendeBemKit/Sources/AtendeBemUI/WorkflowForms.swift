@@ -167,6 +167,21 @@ struct PatientForm: View {
     @State private var outcome = WriteOutcome.ready
     @State private var error: String?
     @State private var matches = RemoteResource<PatientPage>()
+    @State private var street = ""
+    @State private var number = ""
+    @State private var complement = ""
+    @State private var district = ""
+    @State private var city = ""
+    @State private var state = ""
+    @State private var zip = ""
+    private var address: AddressInput? {
+        AddressInput(street: street, number: number, complement: complement, district: district, city: city, state: state, zip: zip)
+    }
+    private var addressError: String? {
+        if !state.trimmingCharacters(in: .whitespaces).isEmpty && address?.uf == nil { return "Informe a UF com 2 letras (ex.: RS)." }
+        if !zip.trimmingCharacters(in: .whitespaces).isEmpty && address?.cep == nil { return "Informe o CEP no formato 00000-000." }
+        return nil
+    }
 
     private var valid: Bool {
         guard name.trimmedOrNil != nil, outcome.canSubmit else { return false }
@@ -176,6 +191,7 @@ struct PatientForm: View {
         // The current PATCH contract cannot clear these fields with an empty string.
         if patient?.telefone != nil && phone.trimmedOrNil == nil { return false }
         if patient?.email != nil && email.trimmedOrNil == nil { return false }
+        if addressError != nil { return false }
         return true
     }
     var body: some View {
@@ -191,6 +207,18 @@ struct PatientForm: View {
                 TextField("E-mail", text: $email).emailInput().textContentType(.emailAddress)
             } header: { Text("Contato") } footer: {
                 if patient != nil { Text("Os demais dados do cadastro são preservados. Para corrigir um contato existente, informe o novo valor.") }
+            }.disabled(outcome != .ready)
+            Section {
+                TextField("Rua", text: $street).textContentType(.streetAddressLine1).accessibilityIdentifier("patient.address.street")
+                TextField("Número", text: $number).numericTextInput()
+                TextField("Complemento (opcional)", text: $complement).textContentType(.streetAddressLine2)
+                TextField("Bairro", text: $district)
+                TextField("Cidade", text: $city).textContentType(.addressCity)
+                TextField("UF", text: $state).textContentType(.addressState).clinicalCodeInput()
+                TextField("CEP", text: $zip).textContentType(.postalCode).numericTextInput()
+                if let addressError { Text(addressError).foregroundStyle(.red) }
+            } header: { Text("Endereço") } footer: {
+                Text("Obrigatório na receita de controle especial: a farmácia confere rua, número, cidade e UF do paciente.")
             }.disabled(outcome != .ready)
             if patient == nil, name.trimmedOrNil != nil {
                 Section {
@@ -223,6 +251,10 @@ struct PatientForm: View {
             initialized = true
             guard let patient else { return }
             name = patient.nome; phone = patient.telefone ?? ""; email = patient.email ?? ""
+            if let saved = patient.endereco {
+                street = saved.logradouro ?? ""; number = saved.numero ?? ""; complement = saved.complemento ?? ""
+                district = saved.bairro ?? ""; city = saved.cidade ?? ""; state = saved.uf ?? ""; zip = saved.cep ?? ""
+            }
             if let value = patient.nascimento, let parsed = ClinicClock.parseInstant(value + "T12:00:00-03:00") { birth = parsed; includeBirth = true }
         }
         .task(id: name) {
@@ -241,7 +273,7 @@ struct PatientForm: View {
         outcome = .sending; error = nil
         let input = PatientInput(name: name.trimmedOrNil ?? name, cpf: patient == nil ? cpf.trimmedOrNil : nil,
             birth: includeBirth ? ClinicClock.day(birth) : nil, phone: phone.trimmedOrNil, email: email.trimmedOrNil,
-            nursingTerm: patient == nil && user.needsNursingRegistrationTerm ? nursingTerm : nil)
+            nursingTerm: patient == nil && user.needsNursingRegistrationTerm ? nursingTerm : nil, address: address)
         do {
             if let patient { let _: Patient = try await app.api.patch(["pacientes", patient.id], body: input) }
             else { let _: Patient = try await app.api.post(["pacientes"], body: input) }
