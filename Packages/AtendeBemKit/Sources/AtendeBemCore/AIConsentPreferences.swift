@@ -9,13 +9,16 @@ import Observation
     public let policyVersion: String
     @ObservationIgnored private let defaults: UserDefaults
     private var grants: [String: String]
-    private static let storageKey = "atendebem.ai-consent.general-text.scopes.v1"
+    private let storageKey: String
+    private static let productionStorageKey = "atendebem.ai-consent.general-text.scopes.v1"
     private static let activeStores = NSHashTable<AIConsentPreferences>.weakObjects()
 
-    public init(defaults: UserDefaults = .standard, policyVersion: String = currentPolicyVersion) {
+    public init(defaults: UserDefaults = .standard, policyVersion: String = currentPolicyVersion, environment: RuntimeEnvironment = .production) {
         self.defaults = defaults
         self.policyVersion = policyVersion
-        grants = defaults.dictionary(forKey: Self.storageKey) as? [String: String] ?? [:]
+        let key = environment.keychainService(Self.productionStorageKey)
+        self.storageKey = key
+        grants = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
         Self.activeStores.add(self)
     }
 
@@ -24,7 +27,7 @@ import Observation
         // Track in-process updates, but authorize against the latest persisted
         // value so another scene cannot continue with a revoked snapshot.
         _ = grants
-        let current = defaults.dictionary(forKey: Self.storageKey) as? [String: String] ?? [:]
+        let current = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
         return current[key] == policyVersion
     }
 
@@ -34,18 +37,18 @@ import Observation
         guard !policyVersion.isEmpty, let key = scopeKey(userID: userID, clinicID: clinicID) else { return }
         // Merge the stored map so another account's grant is never overwritten by
         // an older instance of this preference object.
-        var updated = defaults.dictionary(forKey: Self.storageKey) as? [String: String] ?? [:]
+        var updated = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
         if granted { updated[key] = policyVersion }
         else { updated.removeValue(forKey: key) }
-        if updated.isEmpty { defaults.removeObject(forKey: Self.storageKey) }
-        else { defaults.set(updated, forKey: Self.storageKey) }
+        if updated.isEmpty { defaults.removeObject(forKey: storageKey) }
+        else { defaults.set(updated, forKey: storageKey) }
         grants = updated
         for store in Self.activeStores.allObjects { store.reload() }
     }
 
     /// Refresh local preferences when returning from another scene on this device.
     public func reload() {
-        grants = defaults.dictionary(forKey: Self.storageKey) as? [String: String] ?? [:]
+        grants = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
     }
 
     private func scopeKey(userID: String?, clinicID: String?) -> String? {

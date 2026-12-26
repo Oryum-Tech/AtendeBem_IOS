@@ -10,8 +10,8 @@ public protocol SessionStorage: Sendable {
 public struct KeychainSessionStorage: SessionStorage {
     private let service: String
 
-    public init(service: String = "io.atendebem.profissionais.session") {
-        self.service = service
+    public init(service: String = "io.atendebem.profissionais.session", environment: RuntimeEnvironment = .production) {
+        self.service = environment.keychainService(service)
     }
 
     private var query: [String: Any] {

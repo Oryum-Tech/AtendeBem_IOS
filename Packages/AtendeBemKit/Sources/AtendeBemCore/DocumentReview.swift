@@ -21,6 +21,13 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
     public let date: String?
     public let signature: DocumentSignature?
     public let reportedSigned: Bool?
+    public private(set) var dispatchCount: Int? = nil
+    public private(set) var dispatchAllowed = false
+    public var dispatchLabel: String {
+        guard let count = dispatchCount, count >= 0 else { return "Envio não informado" }
+        if count == 0 { return "Sem envio registrado" }
+        return (count == 1 ? "1 envio" : "\(count) envios") + " · entrega sem confirmação"
+    }
     public let provenance: String?
     public var id: String { kind.rawValue + ":" + serverID }
     public var statusLabel: String {
@@ -29,6 +36,7 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
     public var signatureLabel: String {
         if provenance == "historico_importado" { return "Histórico importado. A assinatura no AtendeBem não foi confirmada." }
         guard let signature else { return "Assinatura não informada pelo serviço" }
+        if signature.padrao == "sem-assinatura" { return "Documento sem assinatura digital. Confira o certificado antes de usar o PDF." }
         return signature.padrao == "ICP-Brasil" ? "Assinatura ICP-Brasil informada pelo serviço" : "Padrão de assinatura: \(signature.padrao)"
     }
     public func canSign(user: User) -> Bool {
@@ -49,17 +57,23 @@ public struct ClinicalDocumentSnapshot: Sendable, Identifiable, Equatable {
     public init(_ item: Prescription) {
         serverID = item.id; patientID = item.pacienteId; authorID = item.profissionalId; kind = .prescription
         title = "Receita — " + item.tipo.replacingOccurrences(of: "_", with: " ")
-        detail = item.itens.enumerated().map { index, value in
-            (["\(index + 1). \(value.medicamento)", "Posologia: \(value.posologia)"] + [
+        let lines: [String] = item.itens.enumerated().map { index, value in
+            let details: [String?] = [
                 value.quantidade.map { "Quantidade: \($0)" }, value.dose.map { "Dose: \($0)" },
                 value.frequencia.map { "Frequência: \($0)" }, value.duracao.map { "Duração: \($0)" },
                 value.instrucoes.map { "Instruções: \($0)" }, value.usoContinuo.map { "Uso contínuo: \($0 ? "Sim" : "Não")" },
                 value.concentracao.map { "Concentração: \($0)" }, value.formaFarmaceutica.map { "Forma farmacêutica: \($0)" },
                 value.categoriaRegulatoria.map { "Categoria regulatória: \($0)" }
-            ].compactMap { $0 }).joined(separator: "\n")
-        }.joined(separator: "\n\n") + [item.orientacoes.map { "\n\nOrientações gerais: \($0)" }, item.justificativaAlergia.map { "\n\nJustificativa sobre alergia: \($0)" }].compactMap { $0 }.joined()
+            ]
+            return (["\(index + 1). \(value.medicamento)", "Posologia: \(value.posologia)"] + details.compactMap { $0 }).joined(separator: "\n")
+        }
+        detail = lines.joined(separator: "\n\n") + [item.orientacoes.map { "\n\nOrientações gerais: \($0)" }, item.justificativaAlergia.map { "\n\nJustificativa sobre alergia: \($0)" }].compactMap { $0 }.joined()
         status = item.status; date = item.emitidaEm; signature = item.assinatura
         reportedSigned = item.assinada; provenance = item.procedencia
+        dispatchCount = item.enviosCount
+        dispatchAllowed = item.podeEnviar == true && item.procedencia == "assinada_no_atendebem" &&
+            item.assinatura?.padrao == "ICP-Brasil" && item.assinada != false && item.status == "emitida" &&
+            (item.enviosCount ?? -1) >= 0
     }
     public init(_ item: MedicalDocument) {
         serverID = item.id; patientID = item.pacienteId; authorID = item.profissionalId; kind = .certificate
@@ -151,6 +165,8 @@ public enum ClinicalDocuments {
     public private(set) var busy = false
     public private(set) var error: String?
     public private(set) var outcome = WriteOutcome.ready
+    public private(set) var prescriptionDelivery = WriteOutcome.ready
+    public private(set) var examDelivery = WriteOutcome.ready
     public private(set) var updatedAt: Date?
     public private(set) var delivery: PrescriptionDeliveryReview?
     private let api: APIClient
@@ -175,6 +191,46 @@ public enum ClinicalDocuments {
     }
     public var canSign: Bool { active && isContextCurrent() && !busy && error == nil && outcome.canSubmit && document?.canSign(user: user) == true && (kind != .prescription || (delivery != nil && hasCompletePrescriptionPayload)) }
     public func invalidate() { active = false; document = nil; delivery = nil; updatedAt = nil }
+    public var canDispatchPrescription: Bool {
+        active && isContextCurrent() && !busy && error == nil && prescriptionDelivery.canSubmit &&
+        kind == .prescription && user.canPrescribe && user.containsAnyRole(["medico","dentista"]) &&
+        document?.authorID == user.id && document?.dispatchAllowed == true && delivery?.hasDestination == true
+    }
+    private struct Receipt: Decodable, Sendable {
+        let status, receitaId: String
+        let canais: [String]
+        let enviosCount: Int
+    }
+    public func dispatchPrescription(_ reviewed: ClinicalDocumentSnapshot, to contact: PrescriptionDeliveryReview, channel: String) async {
+        guard canDispatchPrescription, reviewed == document, contact == delivery, contact.patientID == patientID,
+              let count = reviewed.dispatchCount, count < Int.max,
+              (channel == "email" && contact.email != nil) || (channel == "whatsapp" && contact.phone != nil) else { return }
+        busy = true
+        defer { busy = false }
+        var posted = false
+        do {
+            let fresh = try await read()
+            let destination = try await readDelivery()
+            guard active, isContextCurrent(), document == reviewed, fresh == reviewed, destination == contact else {
+                throw DocumentReviewError.changed
+            }
+            try Task.checkCancellation()
+            posted = true
+            prescriptionDelivery = .sending
+            let receipt: Receipt = try await api.post(["receitas",documentID,"enviar"],body:["canais":[channel]],expectedContext:context)
+            let after = await api.requestContextID()
+            guard active, isContextCurrent(), after == context, receipt.status == "enfileirado",
+                  receipt.receitaId == documentID, receipt.canais == [channel], receipt.enviosCount == count + 1 else {
+                throw APIError.invalidResponse
+            }
+            prescriptionDelivery = .succeeded
+            if let refreshed = try? await read(), active, isContextCurrent() { document = refreshed }
+        } catch {
+            if posted { prescriptionDelivery = WriteOutcome.afterFailure(error) }
+            clearUnavailableDocument(after:error)
+            self.error = posted ? "O envio não foi confirmado. Confira o histórico antes de repetir." : "Atualize a receita e confira o destino."
+        }
+    }
     private func readDelivery() async throws -> PrescriptionDeliveryReview? {
         guard kind == .prescription else { return nil }
         let before = await api.requestContextID()
@@ -200,7 +256,7 @@ public enum ClinicalDocuments {
             let current = try await read()
             let currentDelivery = try await readDelivery()
             document = current; delivery = currentDelivery; updatedAt = .now; error = nil
-            if document?.signature != nil { outcome = .succeeded }
+            if document?.signature?.padrao == "ICP-Brasil" { outcome = .succeeded }
         } catch { clearUnavailableDocument(after: error); self.error = error.localizedDescription }
     }
     private func clearUnavailableDocument(after error: Error) {
@@ -233,7 +289,7 @@ public enum ClinicalDocuments {
             let _: EmptyResponse = try await api.post([kind.rawValue, documentID, "assinar"], body: [String: String](), expectedContext: context)
             accepted = true; outcome = .uncertain
             document = try await read(); updatedAt = .now
-            if document?.signature != nil { outcome = .succeeded }
+            if document?.signature?.padrao == "ICP-Brasil" { outcome = .succeeded }
             else { error = "A solicitação foi aceita, mas a assinatura ainda não foi confirmada na leitura. Atualize este documento antes de qualquer outra ação." }
         } catch {
             if submitted && !accepted { outcome = WriteOutcome.afterFailure(error) }
@@ -244,8 +300,72 @@ public enum ClinicalDocuments {
                 do {
                     let current = try await read()
                     document = current; updatedAt = .now
-                    if current.signature != nil { outcome = .succeeded; self.error = nil }
+                    if current.signature?.padrao == "ICP-Brasil" { outcome = .succeeded; self.error = nil }
                 } catch { clearUnavailableDocument(after: error) }
+            }
+        }
+    }
+}
+
+private struct ExamQueueReceipt: Decodable, Sendable {
+    let status: String
+    let solicitacaoId: String
+    let canais: [String]
+}
+
+public extension DocumentReview {
+    /// Only the newly issued requisition can enter this route. Opening a historic
+    /// record must never offer a blind repeat of a previous delivery.
+    func canSendExam(issued: ClinicalDocumentSnapshot, contact: PrescriptionDeliveryReview) -> Bool {
+        guard active, isContextCurrent(), !busy, error == nil, examDelivery.canSubmit,
+              kind == .exam, issued.kind == .exam, let current = document,
+              current.kind == .exam, current.serverID == issued.serverID, current.serverID == documentID,
+              current.authorID == user.id, issued.authorID == user.id, user.canRequestExam,
+              current.patientID == patientID, issued.patientID == patientID, contact.patientID == patientID,
+              current.title == issued.title, current.detail == issued.detail,
+              issued.provenance == "solicitada", current.provenance == "solicitada",
+              ["solicitado", "pendente"].contains(issued.status),
+              ["solicitado", "pendente"].contains(current.status),
+              current.signature?.padrao == "ICP-Brasil",
+              issued.signature == nil || issued.signature == current.signature else { return false }
+        return contact.hasDestination
+    }
+
+    func sendExam(issued: ClinicalDocumentSnapshot, contact: PrescriptionDeliveryReview, channels: [String]) async {
+        guard canSendExam(issued: issued, contact: contact), let reviewed = document,
+              !channels.isEmpty, Set(channels).count == channels.count,
+              channels.allSatisfy({ ($0 == "whatsapp" && contact.phone != nil) || ($0 == "email" && contact.email != nil) }) else { return }
+        busy = true
+        defer { busy = false }
+        var dispatched = false
+        do {
+            let before = await api.requestContextID()
+            guard active, isContextCurrent(), before == context else { throw APIError.contextChanged }
+            let exam: ExamRequest = try await api.get(["exames", documentID])
+            let afterExam = await api.requestContextID()
+            guard active, isContextCurrent(), afterExam == context else { throw APIError.contextChanged }
+            guard exam.pacienteNome == contact.name, ClinicalDocumentSnapshot(exam) == reviewed else { throw DocumentReviewError.changed }
+            let patient: Patient = try await api.get(["pacientes", patientID])
+            let afterPatient = await api.requestContextID()
+            guard active, isContextCurrent(), afterPatient == context, document == reviewed else { throw APIError.contextChanged }
+            guard PrescriptionDeliveryReview(patient) == contact else { throw DocumentReviewError.changed }
+            try Task.checkCancellation()
+            dispatched = true
+            examDelivery = .sending
+            let receipt: ExamQueueReceipt = try await api.post(["exames", documentID, "enviar"],
+                body: ["canais": channels], expectedContext: context)
+            let after = await api.requestContextID()
+            guard active, isContextCurrent(), context == after else { throw APIError.contextChanged }
+            guard receipt.status == "enfileirado", receipt.solicitacaoId == documentID,
+                  receipt.canais.sorted() == channels.sorted() else { throw APIError.invalidResponse }
+            examDelivery = .succeeded
+        } catch {
+            if dispatched { examDelivery = WriteOutcome.afterFailure(error) }
+            clearUnavailableDocument(after: error)
+            if error is DocumentReviewError {
+                self.error = "Pedido ou contato alterado. Confira a ficha do paciente antes de enviar."
+            } else if examDelivery != .uncertain {
+                self.error = error.localizedDescription
             }
         }
     }

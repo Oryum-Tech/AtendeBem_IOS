@@ -124,16 +124,16 @@ private func chatSession() throws -> StoredSession {
     #expect(conversation.outro == nil)
 }
 
-@Test func deletingCommunityPostDoesNotReplayAfterUnauthorizedResponse() async throws {
+@Test func deletingDocumentDoesNotReplayAfterUnauthorizedResponse() async throws {
     let transport = StubTransport { request in
         #expect(request.httpMethod == "DELETE")
-        #expect(request.url?.path == "/v1/comunidade/posts/post-fixture")
+        #expect(request.url?.path == "/v1/receitas/document-fixture")
         return ("{}", 401)
     }
     let api = APIClient(storage: MemoryStorage(try chatSession()), transport: transport)
     _ = try await api.restoreSession()
     await #expect(throws: APIError.http(401)) {
-        let _: EmptyResponse = try await api.delete(["comunidade", "posts", "post-fixture"])
+        let _: EmptyResponse = try await api.delete(["receitas", "document-fixture"])
     }
     #expect(await transport.all().count == 1)
 }

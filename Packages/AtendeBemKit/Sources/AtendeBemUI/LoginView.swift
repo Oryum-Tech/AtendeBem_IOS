@@ -4,6 +4,11 @@ import SwiftUI
 struct LoginView: View {
     @Environment(AppState.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var entered: Bool
+    @AppStorage("io.atendebem.usedEmail") private var usedEmail = false
+    init(clinicAccess: Bool = false) { _entered = State(initialValue: clinicAccess) }
+    @State private var useEmail = false
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
@@ -15,6 +20,13 @@ struct LoginView: View {
 
     private enum Field: Hashable { case email, password, code }
     private enum LoginSheet: String, Identifiable { case reset; var id: String { rawValue } }
+    private var maskedAccount: String {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = address.first, let separator = address.lastIndex(of: "@"),
+              separator > address.startIndex else { return "Sua conta" }
+        return "\(first)•••\(address[separator...])"
+    }
+
     private var isValid: Bool {
         if ticket != nil { return code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) } }
         return email.contains("@") && !password.isEmpty
@@ -22,54 +34,78 @@ struct LoginView: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geometry in
-                let wide = geometry.size.width >= 900 && !typeSize.isAccessibilitySize
-                HStack(spacing: 24) {
-                    if wide {
-                        ScrollView {
-                            WelcomeBrandPanel().padding(28)
-                        }
-                        .frame(maxWidth: 500)
-                    }
-                    signInForm(showsArtwork: !wide)
-                        .frame(maxWidth: wide ? 520 : .infinity)
+            Group {
+                if entered {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ClinicMark(width: 88).padding(.bottom, 20)
+                            Text(ticket == nil ? "Boas-vindas de volta" : "Confirme seu acesso")
+                                .font(.largeTitle.weight(.heavy)).tracking(-1)
+                            if ticket == nil {
+                                if !useEmail {
+                                    Button {
+                                        withAnimation { useEmail = true }
+                                        focus = .email
+                                    } label: {
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack { emailMethod; Spacer(); lastUsed }
+                                            VStack(alignment: .leading, spacing: 4) { emailMethod; lastUsed }
+                                        }.padding(.horizontal, 20).padding(.vertical, 8)
+                                            .frame(maxWidth: .infinity, minHeight: 60)
+                                            .foregroundStyle(Brand.background)
+                                            .background(Brand.ink, in: RoundedRectangle(cornerRadius: 18))
+                                    }.buttonStyle(.plain).accessibilityIdentifier("login.useEmail")
+                                } else {
+                                    signInForm
+                                }
+                                NavigationLink { RegistrationView() } label: {
+                                    Text("Criar conta da clínica").fontWeight(.semibold)
+                                }.frame(minHeight: 44).disabled(isWorking)
+                                    .accessibilityIdentifier("login.discoverAtendeBem")
+                                if !useEmail { DeletionReceiptAccessButton() }
+                                NavigationLink("Privacidade e suporte") { PrivacySupportView() }.frame(minHeight: 44)
+                                Button("Voltar") {
+                                    focus = nil
+                                    password = ""; error = nil; useEmail = false; entered = false
+                                }.frame(minHeight: 44).disabled(isWorking)
+                            } else { signInForm }
+                        }.frame(maxWidth: 440, alignment: .leading).padding(22)
+                            .frame(maxWidth: .infinity)
+                    }.background(Brand.background)
+                } else {
+                    ClinicWelcome { withAnimation { entered = true } }
                 }
-                .frame(maxWidth: 1080)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationTitle("AtendeBem")
             .inlineTitle()
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, ticket != nil, !isWorking { focus = .code }
+            }
             .sheet(item: $sheet) { _ in PasswordResetView(email: email) }
         }
         .tint(Brand.accent)
     }
 
-    private func signInForm(showsArtwork: Bool) -> some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    if showsArtwork {
-                        BrandLogoView().frame(maxWidth: 170, maxHeight: 36).accessibilityHidden(true)
-                    }
-                    Text(ticket == nil ? "Entre na sua clínica" : "Confirme seu acesso")
-                        .font(.title2.weight(.semibold))
-                    Text(ticket == nil ? "Sua agenda, seus pacientes e sua equipe, sempre por perto."
-                         : "Uma etapa a mais para proteger as informações da sua conta.")
-                        .foregroundStyle(.secondary)
-                    if showsArtwork && ticket == nil && !typeSize.isAccessibilitySize {
-                        WelcomeCareImage().frame(maxHeight: 140)
-                            .frame(maxWidth: .infinity)
-                    }
-                }.padding(.vertical, 16)
-            }
+    private var emailMethod: some View {
+        Label("Continuar com e-mail", systemImage: "envelope").font(.headline).fixedSize(horizontal: false, vertical: true)
+    }
+    @ViewBuilder private var lastUsed: some View {
+        if usedEmail {
+            Text("Último usado").font(.caption.bold()).foregroundStyle(Brand.ink)
+                .padding(.horizontal, 9).padding(.vertical, 5).background(Brand.soft, in: Capsule())
+        }
+    }
+
+    private var signInForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
             if ticket != nil {
+                Label("Etapa 2 de 2 · \(maskedAccount)", systemImage: "lock.shield")
+                    .font(.subheadline.bold()).foregroundStyle(Brand.muted)
                 Section {
                     TextField("Código de 6 dígitos", text: $code).otpInput().focused($focus, equals: .code)
                         .accessibilityIdentifier("login.mfa")
-                } header: { Text("Verificação em duas etapas") }
-                footer: { Text("Use o código do seu aplicativo autenticador.") }
+                } header: { Text("Verificação em duas etapas") } footer: { Text("Use o código do seu aplicativo autenticador.") }
             } else {
-                Section("Sua conta") {
+                Group {
                     FormField(title: "E-mail") {
                         TextField("E-mail", text: $email).emailInput().focused($focus, equals: .email)
                             .submitLabel(.next).onSubmit { focus = .password }
@@ -95,32 +131,13 @@ struct LoginView: View {
                     .accessibilityIdentifier("login.submit")
                 if ticket == nil {
                     Button("Esqueci minha senha") { sheet = .reset }.frame(minHeight: 44)
+                    DeletionReceiptAccessButton()
                 } else {
                     Button("Usar outra conta") { ticket = nil; code = ""; error = nil; focus = .email }
                         .frame(minHeight: 44).disabled(isWorking)
                 }
             }
-            if ticket == nil {
-                Section {
-                    NavigationLink { WelcomeView() } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Não tem conta? Conheça o AtendeBem")
-                                .font(.subheadline.weight(.semibold))
-                            RegistrationOfferLabel()
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }.padding(.vertical, 5)
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("login.discoverAtendeBem")
-                }
-            }
-            Section {
-                NavigationLink { PrivacySupportView() } label: {
-                    Label("Privacidade e suporte", systemImage: "hand.raised")
-                }
-            }
-        }
-        .formStyle(.grouped)
+        }.textFieldStyle(.roundedBorder).controlSize(.large)
     }
 
     private func submit() async {
@@ -131,11 +148,12 @@ struct LoginView: View {
         do {
             if let ticket {
                 try await app.verifyMFA(ticket: ticket, code: code)
+                usedEmail = true
                 code = ""
             } else {
                 ticket = try await app.login(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
                 password = ""
-                if ticket != nil { focus = .code }
+                if ticket != nil { focus = .code } else { usedEmail = true }
             }
         } catch {
             if error as? APIError == .http(401) {
@@ -184,7 +202,7 @@ struct PasswordResetView: View {
         error = nil
         defer { isWorking = false }
         do {
-            try await app.api.requestPasswordReset(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
+            try await app.requestPasswordReset(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
             sent = true
         } catch { self.error = message(for: error) }
     }
@@ -218,6 +236,15 @@ struct PasswordChangeView: View {
                     Button("Salvar nova senha") { Task { await save() } }
                         .disabled(!isValid || isWorking).frame(minHeight: 44)
                     if isWorking { ProgressView("Salvando…") }
+                }
+                Section {
+                    NavigationLink("Excluir minha conta") { AccountDeletionView() }
+                        .disabled(isWorking)
+                        .accessibilityIdentifier("passwordChange.accountDeletion")
+                    NavigationLink("Privacidade e suporte") { PrivacySupportView() }
+                        .disabled(isWorking)
+                } footer: {
+                    Text("Você pode excluir sua conta usando sua credencial atual, sem definir uma nova senha.")
                 }
                 Button("Sair", role: .destructive) { Task { await app.signOut() } }.disabled(isWorking)
             }.formStyle(.grouped).navigationTitle("Atualizar senha")

@@ -7,8 +7,23 @@ struct MoreView: View {
     private var entries: [MoreFeature] {
         MoreFeature.allCases.filter { $0.allowed(app.user) && (search.isEmpty || $0.searchText.localizedStandardContains(search)) }
     }
+    private var showsPrescriptions: Bool {
+        app.user?.canPrescribe == true && app.user?.canReadPatients == true &&
+            (search.isEmpty || "Receitas prescrição revisar rascunhos".localizedStandardContains(search))
+    }
+    private var showsSubscription: Bool {
+        app.user != nil && (search.isEmpty
+            || "Planos e assinatura Apple compras restaurar restauração".localizedStandardContains(search))
+    }
     var body: some View {
         List {
+            Label(app.clinicName, systemImage: "building.2")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.accent)
+            if showsPrescriptions {
+                NavigationLink { PatientsView(prescriptionInbox: true) } label: {
+                    Label("Receitas", systemImage: "doc.text").font(.headline)
+                }.accessibilityIdentifier("more.prescriptions")
+            }
             ForEach(["Atendimento", "Conexões e gestão", "Meu aplicativo"], id: \.self) { group in
                 let matches = entries.filter { $0.group == group }
                 if !matches.isEmpty {
@@ -24,54 +39,79 @@ struct MoreView: View {
                     }
                 }
             }
-            if entries.isEmpty { ContentUnavailableView.search(text: search) }
-        }.navigationTitle("Mais").tint(Brand.accent).searchable(text: $search, prompt: "Buscar uma função")
+            if showsSubscription {
+                Section("Conta") {
+                    NavigationLink { AppleSubscriptionView() } label: {
+                        FeatureRow(title: "Planos e assinatura",
+                                   detail: "Consultar planos e restaurar compras Apple",
+                                   symbol: "creditcard")
+                    }.accessibilityIdentifier("more.subscription")
+                }
+            }
+            if entries.isEmpty && !showsSubscription && !showsPrescriptions {
+                ContentUnavailableView.search(text: search)
+                if !search.isEmpty { Button("Limpar busca") { search = "" } }
+            }
+        }.clinicList().navigationTitle("Mais").tint(Brand.accent).searchable(text: $search, prompt: "Buscar uma função")
     }
     @ViewBuilder private func destination(_ feature: MoreFeature) -> some View {
         switch feature {
         case .agenda: AgendaView(); case .patients: PatientsView(); case .lari: LARIChatView(); case .templates: ClinicalTemplatesView()
-        case .team: TeamChatView(); case .community: CommunityView(); case .reports: ReportsView(); case .finance: FinancialDashboardView()
+        case .reports: ReportsView(); case .finance: FinancialDashboardView()
+        case .ownPayments: OwnPaymentsView()
         case .settings: SettingsView(); case .updates: UpdatesView(); case .techbem: TechbemView()
         }
     }
 }
 
 private enum MoreFeature: String, CaseIterable, Identifiable {
-    case agenda, patients, lari, templates, team, community, reports, finance, settings, updates, techbem
+    case agenda, patients, lari, templates, reports, finance, ownPayments, settings, updates, techbem
     var id: String { rawValue }
     var title: String {
         switch self {
         case .agenda: "Agenda"; case .patients: "Pacientes e prontuários"; case .lari: "LARI"; case .templates: "Modelos clínicos"
-        case .team: "Chat da equipe"; case .community: "Comunidade médica"; case .reports: "Relatórios"; case .finance: "Financeiro"
+        case .reports: "Relatórios"; case .finance: "Financeiro"
+        case .ownPayments: "Meus pagamentos"
         case .settings: "Configurações"; case .updates: "Novidades"; case .techbem: "Techbem · Meu Prontuário"
         }
     }
     var detail: String {
         switch self {
         case .agenda: "Horários, chegada e atendimento"; case .patients: "Ficha, histórico e consulta"; case .lari: "Receitas, relatórios e conversa com a assistente"
-        case .templates: "Receitas, exames, protocolos e orientações"; case .team: "Mensagens internas da clínica"; case .community: "Publicações, colegas e conversas"
+        case .templates: "Receitas, exames, protocolos e orientações"
         case .reports: "Resultados por período"; case .finance: "Resumo e lançamentos da clínica"; case .settings: "Conta, clínica, aparência e documentos"; case .updates: "O que mudou nesta versão"; case .techbem: "Conheça o aplicativo para o paciente"
+        case .ownPayments: "Repasses e renovações confirmadas da sua conta"
         }
     }
     var group: String {
-        switch self { case .agenda, .patients, .lari, .templates: "Atendimento"; case .team, .community, .reports, .finance: "Conexões e gestão"; case .settings, .updates, .techbem: "Meu aplicativo" }
+        switch self { case .agenda, .patients, .lari, .templates: "Atendimento"; case .reports, .finance, .ownPayments: "Conexões e gestão"; case .settings, .updates, .techbem: "Meu aplicativo" }
     }
     var symbol: String {
         switch self {
         case .agenda: "calendar"; case .patients: "person.2"; case .lari: "sparkles"; case .templates: "doc.on.doc"
-        case .team: "bubble.left.and.bubble.right"; case .community: "person.3.sequence"; case .reports: "chart.bar.xaxis"; case .finance: "chart.line.uptrend.xyaxis"
+        case .reports: "chart.bar.xaxis"; case .finance: "chart.line.uptrend.xyaxis"
+        case .ownPayments: "banknote"
         case .settings: "gearshape"; case .updates: "sparkles"; case .techbem: "heart.text.clipboard"
         }
     }
     var searchText: String {
-        title + " " + detail + " " + (self == .settings ? "preferencias certificado privacidade ajuda atalhos" : "")
-            + (self == .techbem ? " meuprontuario remedios receitas exames lembretes app paciente compartilhar indicar" : "")
+        let terms = switch self {
+        case .agenda: "marcar consulta reagendar fila confirmar presença"
+        case .patients: "buscar paciente cadastro histórico ficha prontuário"
+        case .reports: "indicadores produtividade análise"
+        case .finance: "receber pagar vencimento caixa"
+        case .settings: "preferências certificado privacidade ajuda atalhos"
+        case .techbem: "meuprontuario remédios receitas exames lembretes app paciente compartilhar indicar"
+        default: ""
+        }
+        return [title, detail, terms].joined(separator: " ")
     }
     func allowed(_ user: User?) -> Bool {
         switch self {
         case .agenda: user?.canReadAgenda == true; case .patients: user?.canReadPatients == true; case .lari: user?.canUseLARI == true
         case .templates: user?.canPrescribe == true; case .reports: user?.canReadReports == true; case .finance: user?.canReadFinancialReports == true
-        case .team, .community, .settings, .updates, .techbem: user != nil
+        case .ownPayments: user?.canReadOwnPayments == true
+        case .settings, .updates, .techbem: user != nil
         }
     }
 }
@@ -113,11 +153,12 @@ struct AccountView: View {
             }
             if app.user != nil {
                 Section {
+                    NavigationLink("Assinatura e compras Apple") { AppleSubscriptionView() }
                     NavigationLink { AccountDeletionView() } label: {
                         Label("Excluir minha conta", systemImage: "person.crop.circle.badge.minus")
                             .frame(minHeight: 44, alignment: .leading)
                     }.accessibilityIdentifier("account.deletion.open")
-                } footer: { Text("Inicie um pedido de exclusão com a equipe de privacidade.") }
+                } footer: { Text("Exclua sua conta de acesso e acompanhe o resultado por um protocolo privado.") }
             }
             Section { Button("Sair da conta", role: .destructive) { confirmSignOut = true }.frame(minHeight: 44) }
         }.formStyle(.grouped).navigationTitle("Minha conta").inlineTitle()
@@ -159,7 +200,7 @@ struct ClinicsView: View {
                 }
                 if visibleClinics.isEmpty { ContentUnavailableView.search(text: search) }
             } footer: { Text("Cada clínica tem sua própria equipe, agenda e permissões. A troca recarrega seus acessos e as informações dessa clínica; não reúne cadastros ou prontuários de clínicas diferentes.") }
-        }.navigationTitle("Suas clínicas").inlineTitle()
+        }.clinicList().navigationTitle("Suas clínicas").inlineTitle()
             .searchable(text: $search, prompt: "Buscar clínica ou perfil")
             .confirmationDialog("Abrir \(pending?.nome ?? "a clínica selecionada")?", isPresented: $confirmSwitch, titleVisibility: .visible) {
                 Button("Trocar clínica") { if let pending { Task { await app.switchClinic(pending) } } }
@@ -178,6 +219,7 @@ struct UpdatesView: View {
     var body: some View {
         List {
             Section(versionLabel) {
+                Label("CPF protegido na ficha, com consulta explícita para perfis assistenciais", systemImage: "eye.slash")
                 Label("Tarefas da LARI com busca, abertura direta e situação de cada etapa", systemImage: "checklist")
                 Label("Hoje com retomadas compactas e acesso direto à ficha do próximo paciente", systemImage: "person.text.rectangle")
                 Label("Pedidos de bula com termo revisável e busca pelo teclado", systemImage: "magnifyingglass")
@@ -215,6 +257,9 @@ struct UpdatesView: View {
                 Label("Documentos do paciente com busca e filtro de assinatura", systemImage: "doc.text.magnifyingglass")
                 Label("Configurações com busca ampliada e identificação das preferências locais", systemImage: "gearshape")
             }
+            Section("Recursos desta versão") {
+                Text("Comunidade e mensagens entre usuários não estão disponíveis nesta versão. Esses recursos dependem de controles completos de denúncia, bloqueio e moderação.")
+            }
             Section("Também no aplicativo") {
                 Label("Atalhos da Hoje com navegação independente", systemImage: "square.grid.2x2")
                 Label("Agenda com linha do tempo por hora e lista compacta", systemImage: "calendar")
@@ -222,12 +267,9 @@ struct UpdatesView: View {
                 Label("Modelos de receitas e exames com revisão antes de salvar", systemImage: "doc.on.doc")
                 Label("Vários exames em uma solicitação e padrão de letra das receitas", systemImage: "textformat.size")
                 Label("Histórico unificado com registros anteriores e indicação de fontes indisponíveis", systemImage: "clock.arrow.circlepath")
-                Label("Perfis profissionais, colegas e mensagens da comunidade", systemImage: "person.2")
-                Label("Edição das próprias publicações e consulta de imagens", systemImage: "square.and.pencil")
                 Label("Situação do certificado digital e compartilhamento de PDF", systemImage: "signature")
                 Label("Atalhos personalizáveis para Receitas, Exames, Consulta e LARI", systemImage: "square.grid.2x2")
                 Label("Conversa com a LARI e fontes da resposta", systemImage: "sparkles")
-                Label("Chat interno da equipe e comunidade médica", systemImage: "bubble.left.and.bubble.right")
                 Label("Relatórios de atendimentos e receitas por período", systemImage: "chart.bar")
                 Label("Busca de medicamentos e CID-10", systemImage: "magnifyingglass")
                 Label("História médica resumida com opção de expandir", systemImage: "text.alignleft")
@@ -242,10 +284,10 @@ struct UpdatesView: View {
                 Label("Privacidade e suporte antes e depois do login", systemImage: "hand.raised")
             }
             Section {
-                Text("O aplicativo está em desenvolvimento e ainda não reúne todas as funções do AtendeBem. As ações disponíveis dependem das permissões e dos serviços da sua clínica.")
+                Text("As ações disponíveis dependem das permissões do seu perfil e dos serviços contratados pela sua clínica. Novos recursos chegam em atualizações do aplicativo.")
                     .foregroundStyle(.secondary)
             }
-        }.navigationTitle("Novidades").inlineTitle()
+        }.clinicList().navigationTitle("Novidades").inlineTitle()
     }
 }
 
@@ -261,6 +303,6 @@ struct SyncInfoView: View {
                 Text("Os dados já carregados podem continuar visíveis com um aviso. Uma alteração só é confirmada depois que o servidor a aceita.")
                 Text("Esta versão precisa de conexão para carregar e salvar informações. Não há gravações clínicas pendentes para envio posterior.")
             }
-        }.navigationTitle("Atualização dos dados").inlineTitle()
+        }.clinicList().navigationTitle("Atualização dos dados").inlineTitle()
     }
 }

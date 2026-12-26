@@ -7,17 +7,23 @@ struct MedicineLookup: View {
     /// concentração, forma farmacêutica e categoria junto com o nome. Sem isso o item
     /// ia para a receita só com o nome, e a farmácia recusa o documento.
     var onSelect: ((MedicineMatch) -> Void)?
+    /// Chamado quando o campo ganha foco ou chegam sugestões, para o formulário rolar o
+    /// campo até o topo. Sem isso as sugestões ficavam atrás do teclado.
+    var onNeedsVisibility: (() -> Void)?
+    @FocusState private var fieldFocused: Bool
     @Environment(AppState.self) private var app
     @State private var result = RemoteResource<MedicineSearch>()
     @State private var selectedName: String?
     private var query: String { medicine.trimmingCharacters(in: .whitespacesAndNewlines) }
-    init(medicine: Binding<String>, onSelect: ((MedicineMatch) -> Void)? = nil) {
+    init(medicine: Binding<String>, onNeedsVisibility: (() -> Void)? = nil, onSelect: ((MedicineMatch) -> Void)? = nil) {
         _medicine = medicine
+        self.onNeedsVisibility = onNeedsVisibility
         self.onSelect = onSelect
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Medicamento", text: $medicine)
+            TextField("Medicamento (busca no catálogo)", text: $medicine)
+                .focused($fieldFocused)
             if query.count >= 2 && selectedName != medicine {
                 if result.isLoading { ProgressView("Buscando no catálogo…") }
                 if let error = result.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
@@ -41,6 +47,8 @@ struct MedicineLookup: View {
             }
         }
         .onChange(of: medicine) { _, _ in result.clear() }
+        .onChange(of: fieldFocused) { _, focused in if focused { onNeedsVisibility?() } }
+        .onChange(of: result.value?.itens.count) { _, _ in if fieldFocused { onNeedsVisibility?() } }
         .task(id: query) {
             guard query.count >= 2, selectedName != medicine else { return }
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }

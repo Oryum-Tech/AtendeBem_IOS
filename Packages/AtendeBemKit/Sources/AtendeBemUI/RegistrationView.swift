@@ -6,6 +6,20 @@ import SwiftUI
 struct RegistrationView: View {
     @Environment(AppState.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
+    private enum Step: Int, CaseIterable {
+        case clinic, area, name, email, password, review
+        var question: String {
+            switch self {
+            case .clinic: "Como se chama sua clínica?"
+            case .area: "Em que área você atua?"
+            case .name: "Quem é responsável pela clínica?"
+            case .email: "Qual é seu e-mail de acesso?"
+            case .password: "Crie sua senha"
+            case .review: "Confira seu cadastro"
+            }
+        }
+    }
+    @State private var step: Step = .clinic
     @State private var clinicName = ""
     @State private var responsibleName = ""
     @State private var email = ""
@@ -30,7 +44,9 @@ struct RegistrationView: View {
         var id: String { rawValue }
     }
 
-    private var trialPlans: [RegistrationPlan] { plans.filter { $0.trialDias >= 14 && $0.semCartao } }
+    private var trialPlans: [RegistrationPlan] {
+        plans.filter { NativeClinicalPlans.supportsRegistration(planID: $0.id) && $0.trialDias >= 14 && $0.semCartao }
+    }
     private var selectedPlan: RegistrationPlan? { trialPlans.first { $0.id == selectedPlanID } }
     private var canSubmit: Bool {
         submissionState == .ready && selectedPlan != nil && acceptedTerms && !loadingPlans
@@ -61,7 +77,10 @@ struct RegistrationView: View {
             await updateSubmissionState()
             if submissionState == .ready { await loadPlans() }
         }
-        .onDisappear { clearPasswords() }
+        .onDisappear {
+            clearPasswords()
+            if step == .review && submissionState == .ready { move(to: .password) }
+        }
         .onChange(of: profession) { _, _ in professionalRegistration = "" }
         .sheet(item: $sheet) { destination in
             switch destination {
@@ -72,6 +91,17 @@ struct RegistrationView: View {
     }
 
     private var registrationForm: some View {
+        VStack(spacing: 0) {
+            if submissionState == .ready {
+                ProgressView(value: Double(step.rawValue + 1), total: Double(Step.allCases.count))
+                    .tint(Brand.primary).padding(.horizontal, 22).padding(.vertical, 10)
+                    .accessibilityLabel("Etapa \(step.rawValue + 1) de \(Step.allCases.count)")
+            }
+            formContent.id(step)
+        }.background(Brand.background)
+    }
+
+    private var formContent: some View {
         Form {
             switch submissionState {
             case nil:
@@ -89,13 +119,39 @@ struct RegistrationView: View {
                         .frame(minHeight: 44)
                 }
             case .ready:
-                introductionSection
-                identitySection
-                professionalSection
-                passwordSection
-                trialSection
-                termsSection
-                submitSection
+                Section {
+                    Text(step.question).font(.largeTitle.weight(.heavy)).tracking(-1)
+                        .foregroundStyle(Brand.ink).fixedSize(horizontal: false, vertical: true)
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
+                switch step {
+                case .clinic, .name, .email: identitySection
+                case .area: professionalSection
+                case .password: passwordSection
+                case .review:
+                    Section {
+                        LabeledContent("Clínica", value: clinicName)
+                        LabeledContent("Atuação", value: profession.title)
+                        LabeledContent("Responsável", value: responsibleName)
+                        LabeledContent("E-mail", value: email)
+                    }
+                    trialSection
+                    termsSection
+                    submitSection
+                }
+                Section {
+                    if step != .review {
+                        if let error { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
+                        Button("Continuar") { advance() }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .frame(maxWidth: .infinity, minHeight: 52).accessibilityIdentifier("registration.next")
+                    }
+                    if let previous = Step(rawValue: step.rawValue - 1) {
+                        Button("Voltar") { move(to: previous) }.frame(minHeight: 44).accessibilityIdentifier("registration.back")
+                    }
+                    Button("Já tenho conta · Entrar") { openAccess(.login) }.frame(minHeight: 44)
+                        .accessibilityIdentifier("registration.existingAccount")
+                }
             }
             Section {
                 NavigationLink { PrivacySupportView() } label: {
@@ -104,49 +160,68 @@ struct RegistrationView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).clinicList()
     }
 
-    private var introductionSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Um novo espaço para seu atendimento")
-                    .font(.title2.weight(.semibold))
-                Text("Cadastre a clínica ou o consultório pelo qual você é responsável. Se sua equipe já usa o AtendeBem, entre com sua conta ou siga o convite recebido.")
-                    .foregroundStyle(.secondary)
-            }.padding(.vertical, 8)
-            Button("Já tenho conta · Entrar") { openAccess(.login) }.frame(minHeight: 44)
-                .accessibilityIdentifier("registration.existingAccount")
+    private func move(to next: Step) {
+        focusedField = nil
+        error = nil
+        if next.rawValue < step.rawValue {
+            acceptedTerms = false
+            if next.rawValue < Step.password.rawValue { clearPasswords() }
+        }
+        step = next
+    }
+
+    private func advance() {
+        guard submissionState == .ready else { return }
+        switch step {
+        case .clinic:
+            guard (2...120).contains(clinicName.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+                else { error = RegistrationError.invalidField(.clinicName).localizedDescription; return }
+            move(to: .area)
+        case .area: move(to: .name)
+        case .name:
+            guard (2...120).contains(responsibleName.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+                else { error = RegistrationError.invalidField(.responsibleName).localizedDescription; return }
+            move(to: .email)
+        case .email:
+            guard RegistrationRequest.validEmail(email) else { error = RegistrationError.invalidField(.email).localizedDescription; return }
+            move(to: .password)
+        case .password:
+            guard password == confirmation else { error = "As senhas precisam ser iguais."; return }
+            do {
+                _ = try RegistrationRequest(clinicName: clinicName, responsibleName: responsibleName, email: email,
+                                            password: password, profession: profession)
+                move(to: .review)
+            } catch { self.error = error.localizedDescription }
+        case .review: break
         }
     }
 
     private var identitySection: some View {
-        Section("Você e seu espaço") {
-            FormField(title: "Clínica ou consultório") {
-                TextField("Nome da clínica ou consultório", text: $clinicName)
-                    .focused($focusedField, equals: .clinic)
-                    .submitLabel(.next).onSubmit { focusedField = .name }
-                    .accessibilityIdentifier("registration.clinicName")
-            }
-            FormField(title: "Seu nome") {
+        Section {
+            switch step {
+            case .clinic:
+                TextField("Clínica ou consultório", text: $clinicName)
+                    .focused($focusedField, equals: .clinic).accessibilityIdentifier("registration.clinicName")
+            case .name:
                 TextField("Nome completo", text: $responsibleName).textContentType(.name)
-                    .focused($focusedField, equals: .name)
-                    .submitLabel(.next).onSubmit { focusedField = .email }
-                    .accessibilityIdentifier("registration.name")
-            }
-            FormField(title: "E-mail") {
+                    .focused($focusedField, equals: .name).accessibilityIdentifier("registration.name")
+            case .email:
                 TextField("E-mail de acesso", text: $email).emailInput()
-                    .focused($focusedField, equals: .email)
-                    .submitLabel(.next).onSubmit { focusedField = .password }
-                    .accessibilityIdentifier("registration.email")
+                    .focused($focusedField, equals: .email).accessibilityIdentifier("registration.email")
+            default: EmptyView()
             }
-        }
+        } footer: {
+            if step == .clinic { Text("Se sua equipe já usa o AtendeBem, entre com sua conta ou siga o convite recebido.") }
+        }.submitLabel(.next).onSubmit { advance() }
     }
 
     private var professionalSection: some View {
         Section {
             Picker("Área de atuação", selection: $profession) {
-                ForEach(RegistrationProfession.allCases) { value in Text(value.title).tag(value) }
+                ForEach(NativeClinicalPlans.registrationProfessions) { value in Text(value.title).tag(value) }
             }.accessibilityIdentifier("registration.profession")
             if let council = profession.registrationLabel {
                 FormField(title: "\(council) · opcional") {
@@ -309,10 +384,12 @@ struct RegistrationView: View {
                 professionalRegistration: professionalRegistration, specialty: specialty, planID: plan.id)
             submissionState = .submitting
             defer { clearPasswords() }
+            try await app.prepareSandboxAuthentication()
             _ = try await app.registration.register(request)
             await updateSubmissionState()
         } catch {
             await updateSubmissionState()
+            if submissionState == .ready { move(to: .password) }
             self.error = (error as? RegistrationError)?.localizedDescription
                 ?? "Não foi possível confirmar o cadastro. Confira seu acesso antes de tentar novamente."
         }
@@ -322,6 +399,7 @@ struct RegistrationView: View {
     private func clearPasswords() { password = ""; confirmation = "" }
     private func openAccess(_ destination: AccessSheet) {
         clearPasswords()
+        if step == .review && submissionState == .ready { move(to: .password) }
         focusedField = nil
         sheet = destination
     }
@@ -351,7 +429,7 @@ private struct RegistrationSignInSheet: View {
                 Spacer()
                 Button("Fechar") { dismiss() }.frame(minHeight: 44)
             }.padding(.horizontal)
-            LoginView()
+            LoginView(clinicAccess: true)
         }
     }
 }

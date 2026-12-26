@@ -193,7 +193,7 @@ struct AppearanceSettingsView: View {
                 Text("VoiceOver, contraste e redução de movimento seguem os ajustes do aparelho.")
                 Label("Prefira o tamanho de texto que for confortável para você.", systemImage: "textformat.size")
             }
-        }.navigationTitle("Aparência e leitura").inlineTitle()
+        }.clinicList().navigationTitle("Aparência e leitura").inlineTitle()
     }
 }
 

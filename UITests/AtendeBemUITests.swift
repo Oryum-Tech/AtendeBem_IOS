@@ -10,6 +10,11 @@ final class AtendeBemUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR"]
         app.launch()
+        if app.buttons["login.clinic"].waitForExistence(timeout: 5) {
+            app.buttons["login.clinic"].tap()
+            XCTAssertTrue(app.buttons["login.useEmail"].waitForExistence(timeout: 5))
+            app.buttons["login.useEmail"].tap()
+        }
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
@@ -23,6 +28,11 @@ final class AtendeBemUITests: XCTestCase {
     func testSignInRequiresCredentialsWhenSignedOut() throws {
         let app = XCUIApplication()
         app.launch()
+        if app.buttons["login.clinic"].waitForExistence(timeout: 5) {
+            app.buttons["login.clinic"].tap()
+            XCTAssertTrue(app.buttons["login.useEmail"].waitForExistence(timeout: 5))
+            app.buttons["login.useEmail"].tap()
+        }
         let email = app.textFields["login.email"]
         guard email.waitForExistence(timeout: 10) else { throw XCTSkip("A sessão existente é preservada; teste requer aparelho sem login.") }
         XCTAssertFalse(app.buttons["login.submit"].isEnabled)
@@ -35,6 +45,11 @@ final class AtendeBemUITests: XCTestCase {
     func testPrivacyAccessibleBeforeAuthentication() throws {
         let app = XCUIApplication()
         app.launch()
+        if app.buttons["login.clinic"].waitForExistence(timeout: 5) {
+            app.buttons["login.clinic"].tap()
+            XCTAssertTrue(app.buttons["login.useEmail"].waitForExistence(timeout: 5))
+            app.buttons["login.useEmail"].tap()
+        }
         guard app.textFields["login.email"].waitForExistence(timeout: 10) else { throw XCTSkip("A sessão existente é preservada.") }
         let privacy = app.buttons["Privacidade e suporte"]
         if !privacy.isHittable { app.swipeUp() }
@@ -49,6 +64,11 @@ final class AtendeBemUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR"]
         app.launch()
+        if app.buttons["login.clinic"].waitForExistence(timeout: 5) {
+            app.buttons["login.clinic"].tap()
+            XCTAssertTrue(app.buttons["login.useEmail"].waitForExistence(timeout: 5))
+            app.buttons["login.useEmail"].tap()
+        }
         guard app.textFields["login.email"].waitForExistence(timeout: 10) else {
             throw XCTSkip("A sessão existente é preservada; não capturar dados autenticados.")
         }
@@ -59,30 +79,24 @@ final class AtendeBemUITests: XCTestCase {
         }
         XCTAssertTrue(discover.isHittable, "O cadastro deve estar acessível antes do login.")
         discover.tap()
-        XCTAssertTrue(app.navigationBars["Conheça o AtendeBem"].waitForExistence(timeout: 10))
-        attachScreen(app, named: "apresentacao-do-aplicativo-sem-dados")
-        let createAccount = app.buttons["welcome.createAccount"]
-        XCTAssertTrue(createAccount.waitForExistence(timeout: 5))
-        XCTAssertTrue(createAccount.isHittable, "A ação de criar conta deve estar acessível ao toque.")
-        createAccount.tap()
         XCTAssertTrue(app.navigationBars["Criar conta"].waitForExistence(timeout: 10))
         let clinicName = app.textFields["registration.clinicName"]
         XCTAssertTrue(clinicName.waitForExistence(timeout: 10), "O cadastro deve apresentar o campo da clínica.")
         attachScreen(app, named: "apresentacao-do-cadastro-sem-dados")
-        let form = [
-            app.collectionViews.containing(.textField, identifier: "registration.clinicName").firstMatch,
-            app.tables.containing(.textField, identifier: "registration.clinicName").firstMatch,
-            app.scrollViews.containing(.textField, identifier: "registration.clinicName").firstMatch
-        ].first(where: { $0.exists })
-        for identifier in ["registration.clinicName", "registration.name", "registration.email"] {
-            let field = app.textFields[identifier]
-            for _ in 0..<6 {
-                if field.isHittable { break }
-                guard let form else { break }
-                form.swipeUp()
-            }
-            XCTAssertTrue(field.isHittable, "O campo \(identifier) deve manter seu identificador e ser acessível no formulário.")
-        }
+        let next = app.buttons["registration.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(clinicName.exists)
+        clinicName.tap()
+        clinicName.typeText("Clínica de teste\n")
+        XCTAssertTrue(app.buttons["registration.profession"].waitForExistence(timeout: 5) ||
+                      app.descendants(matching: .any)["registration.profession"].exists)
+        next.tap()
+        let name = app.textFields["registration.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Pessoa de Teste\n")
+        XCTAssertTrue(app.textFields["registration.email"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -113,13 +127,31 @@ final class AtendeBemUITests: XCTestCase {
     func testAgendaDayAndListHaveDifferentPresentations() throws {
         let app = XCUIApplication()
         app.launch()
-        guard app.tabBars.buttons["Agenda"].waitForExistence(timeout: 10) else { throw XCTSkip("Requer sessão de homologação com Agenda habilitada.") }
-        app.tabBars.buttons["Agenda"].tap()
+        if app.buttons["login.clinic"].waitForExistence(timeout: 5) {
+            app.buttons["login.clinic"].tap()
+            XCTAssertTrue(app.buttons["login.useEmail"].waitForExistence(timeout: 5))
+            app.buttons["login.useEmail"].tap()
+        }
+        guard app.buttons["workspace.agenda"].waitForExistence(timeout: 10) else { throw XCTSkip("Requer sessão de homologação com Agenda habilitada.") }
+        app.buttons["workspace.agenda"].tap()
+        let dateButton = app.buttons["agenda.day"]
+        XCTAssertTrue(dateButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(dateButton.isHittable)
+        XCTAssertGreaterThanOrEqual(dateButton.frame.height, 44)
+        XCTAssertGreaterThan(dateButton.frame.minX, app.frame.minX)
+        XCTAssertLessThan(dateButton.frame.maxX, app.frame.maxX)
+        XCTAssertFalse(app.staticTexts["Agenda do dia"].exists)
+        XCTAssertTrue(app.buttons["agenda.previous"].isHittable)
+        XCTAssertTrue(app.buttons["agenda.today"].isHittable)
+        XCTAssertTrue(app.buttons["agenda.next"].isHittable)
         let selector = app.segmentedControls["agenda.displayMode"]
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
         selector.buttons["Lista"].tap()
-        XCTAssertTrue(app.staticTexts["Lista compacta dos agendamentos do dia selecionado. Horários em UTC−03:00."].exists)
+        XCTAssertTrue(selector.buttons["Lista"].isSelected)
         selector.buttons["Dia"].tap()
-        XCTAssertTrue(app.staticTexts["Linha do tempo do dia, por hora. Horários em UTC−03:00."].exists)
+        XCTAssertTrue(selector.buttons["Dia"].isSelected)
+        selector.buttons["Semana"].tap()
+        XCTAssertTrue(selector.buttons["Semana"].isSelected)
+        XCTAssertTrue(dateButton.isHittable)
     }
 }

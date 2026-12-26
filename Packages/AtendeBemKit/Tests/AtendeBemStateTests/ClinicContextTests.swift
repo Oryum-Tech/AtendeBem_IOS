@@ -31,22 +31,39 @@ private actor ContextResponseGate {
 
 private actor ContextTransport: HTTPTransport {
     let memberships: String
+    let accessStatus: String
     let pausedPath: String?
     let gate: ContextResponseGate?
     private var switchCount = 0
-    init(memberships: String = allClinicMemberships, pausedPath: String? = nil, gate: ContextResponseGate? = nil) {
-        self.memberships = memberships; self.pausedPath = pausedPath; self.gate = gate
+    private var profileRoles: [String]?
+    private var pauseNextAccess = false
+    func setProfileRoles(_ roles: [String]) { profileRoles = roles }
+    func pauseNextBillingAccess() { pauseNextAccess = true }
+    init(memberships: String = allClinicMemberships, accessStatus: String = "ativa", pausedPath: String? = nil, gate: ContextResponseGate? = nil) {
+        self.memberships = memberships; self.accessStatus = accessStatus; self.pausedPath = pausedPath; self.gate = gate
     }
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url!.path
         if path == "/v1/auth/trocar-clinica" { switchCount += 1 }
         if path == pausedPath { await gate?.pause() }
+        if path == "/v1/compras-apple/acesso", pauseNextAccess {
+            pauseNextAccess = false
+            await gate?.pause()
+        }
         let body: String
         switch path {
+        case "/v1/usuarios/me/conta":
+            let clinics = try JSONSerialization.jsonObject(with: Data(memberships.utf8)) as! [[String: Any]]
+            let mapped = clinics.map { ["id": $0["clinicaId"]!, "nome": $0["nome"]!, "papeis": $0["papeis"]!] }
+            body = String(decoding: try JSONSerialization.data(withJSONObject: ["id": "fixture-user", "nome": "Pessoa fictícia", "email": "fixture@example.invalid", "estadoConta": "ativo", "clinicas": mapped]), as: UTF8.self)
+        case "/v1/compras-apple/acesso":
+            let clinic = request.value(forHTTPHeaderField: "Authorization") == "Bearer \(try contextToken("clinic-b"))" ? "clinic-b" : "clinic-a"
+            body = "{\"clinicaId\":\"\(clinic)\",\"planoId\":\"fixture-plan\",\"provedor\":\"stripe\",\"estadoApple\":null,\"estadoEfetivo\":\"\(accessStatus)\",\"acessoAte\":null,\"versao\":0,\"propagacao\":\"confirmada\",\"recursos\":[],\"podeComprar\":false}"
         case "/v1/me":
             let receptionist = request.value(forHTTPHeaderField: "Authorization") == "Bearer \(try contextToken("clinic-b"))"
-            body = receptionist ? #"{"id":"fixture-user","nome":"Pessoa fictícia","email":"fixture@example.invalid","papeis":["recepcao"]}"#
-                                : #"{"id":"fixture-user","nome":"Pessoa fictícia","email":"fixture@example.invalid","papeis":["medico","gestor"]}"#
+            let roles = profileRoles ?? (receptionist ? ["recepcao"] : ["medico", "gestor"])
+            body = String(decoding: try JSONSerialization.data(withJSONObject: ["id":"fixture-user", "nome":"Pessoa fictícia",
+                "email":"fixture@example.invalid", "papeis":roles]), as: UTF8.self)
         case "/v1/clinicas-do-usuario": body = memberships
         case "/v1/auth/trocar-clinica": body = try contextPairJSON("clinic-b")
         case "/v1/pacientes/fictional-patient/evolucoes/rascunho": body = #"{"rascunho":null}"#
@@ -55,6 +72,52 @@ private actor ContextTransport: HTTPTransport {
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
     func switches() -> Int { switchCount }
+}
+
+@Test @MainActor func confirmedBillingRefreshPreservesTheCurrentScreenContext() async throws {
+    let app = AppState(api: try contextAPI(ContextTransport()))
+    await app.start()
+    let uiContext = app.contextID
+    let apiContext = await app.api.requestContextID()
+    try await app.refreshBillingContext(expectedContext: apiContext, clinicID: "clinic-a", ownerID: "fixture-user")
+    #expect(app.contextID == uiContext)
+    #expect(app.phase == .ready)
+    #expect(app.subscriptions.access?.estadoEfetivo == .ativa)
+    #expect(app.user?.canReadClinicalData == true)
+}
+
+@Test @MainActor func billingRefreshStillInvalidatesClinicalStateWhenRolesChange() async throws {
+    let transport = ContextTransport()
+    let app = AppState(api: try contextAPI(transport))
+    await app.start()
+    let previous = app.contextID
+    let apiContext = await app.api.requestContextID()
+    await transport.setProfileRoles(["recepcao"])
+    await #expect(throws: APIError.contextChanged) {
+        try await app.refreshBillingContext(expectedContext: apiContext, clinicID: "clinic-a", ownerID: "fixture-user")
+    }
+    #expect(app.contextID != previous)
+    #expect(app.user?.canReadClinicalData == false)
+}
+
+@Test @MainActor func lateBillingRefreshCannotOverwriteAnotherScreenContext() async throws {
+    let gate = ContextResponseGate()
+    let transport = ContextTransport(gate: gate)
+    let app = AppState(api: try contextAPI(transport))
+    await app.start()
+    let apiContext = await app.api.requestContextID()
+    await transport.pauseNextBillingAccess()
+    let request = Task { @MainActor in
+        try await app.refreshBillingContext(expectedContext: apiContext, clinicID: "clinic-a", ownerID: "fixture-user")
+    }
+    defer { request.cancel() }
+    do { try await gate.waitUntilReached() }
+    catch { await gate.release(); _ = try? await request.value; throw error }
+    let replacement = UUID()
+    app.contextID = replacement
+    await gate.release()
+    await #expect(throws: APIError.contextChanged) { try await request.value }
+    #expect(app.contextID == replacement)
 }
 
 private let allClinicMemberships = #"[{"clinicaId":"clinic-a","nome":"Clínica A fictícia","papeis":["medico","gestor"]},{"clinicaId":"clinic-b","nome":"Clínica B fictícia","papeis":["recepcao"]}]"#
@@ -76,11 +139,30 @@ private func contextAPI(_ transport: ContextTransport) throws -> APIClient {
     let transport = ContextTransport(memberships: #"[{"clinicaId":"clinic-b","nome":"Clínica B fictícia","papeis":["recepcao"]}]"#)
     let app = AppState(api: try contextAPI(transport))
     await app.start()
-    guard case .recoverableError = app.phase else { Issue.record("Expected a recoverable clinic context error"); return }
-    #expect(app.user == nil)
+    #expect(app.phase == .accountOnly)
+    #expect(app.user?.id == "fixture-user")
+    #expect(app.clinics.map(\.id) == ["clinic-b"])
+    #expect(app.activeClinicID == nil)
+    #expect(app.accessUpdatedAt != nil)
+}
+
+@Test @MainActor func expiredSubscriptionPreservesOwnAccountButNotClinicalWorkspace() async throws {
+    let app = AppState(api: try contextAPI(ContextTransport(accessStatus: "cancelada")))
+    await app.start()
+    #expect(app.phase == .subscriptionRequired)
+    #expect(app.user?.id == "fixture-user")
+    #expect(app.activeClinicID == "clinic-a")
+    let patient = try consultationPatientFixture()
+    #expect(await app.consultationSession(patient: patient) == nil)
+}
+
+@Test @MainActor func noMembershipPreservesPrivateAccountEntry() async throws {
+    let app = AppState(api: try contextAPI(ContextTransport(memberships: "[]")))
+    await app.start()
+    #expect(app.phase == .accountOnly)
+    #expect(app.user?.id == "fixture-user")
     #expect(app.clinics.isEmpty)
     #expect(app.activeClinicID == nil)
-    #expect(app.accessUpdatedAt == nil)
 }
 
 @Test @MainActor func switchingClinicReloadsRolesAndInvalidatesPreviousViewContext() async throws {

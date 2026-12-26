@@ -19,13 +19,20 @@ final class ConsultationSessionStore {
         let key: Key
         let patientName: String
         let workflow: ConsultationWorkflow
+        var openedAt = Date.now
 
         @MainActor var status: String {
             switch workflow.phase {
-            case .uncertainConfirmation: "Confirmação a conferir"
-            case .uncertainSave: "Salvamento a conferir"
-            case .saving, .confirming, .loading: "Operação em andamento"
-            default: workflow.hasUnsavedChanges ? "Anotações não salvas" : "Rascunho para continuar"
+            case .uncertainConfirmation: return "Confirmação a conferir"
+            case .uncertainSave: return "Salvamento a conferir"
+            case .saving, .confirming, .loading: return "Operação em andamento"
+            case .expired, .confirmed: return "Consulta encerrada"
+            case .ready:
+                if let comparison = workflow.comparison {
+                    return comparison.server == nil ? "Confira o histórico da clínica" : "Compare com a versão da clínica"
+                }
+                if workflow.hasUnsavedChanges { return "Alterações somente nesta sessão" }
+                return workflow.saved != nil ? "Rascunho salvo na clínica" : "Rascunho para continuar"
             }
         }
     }
@@ -38,11 +45,14 @@ final class ConsultationSessionStore {
             return workflow.loaded && workflow.phase != .expired && workflow.phase != .confirmed
                 && (workflow.content.hasContent || workflow.hasUnsavedChanges
                     || [.uncertainSave, .uncertainConfirmation].contains(workflow.phase))
-        }
+        }.sorted { $0.openedAt > $1.openedAt }
     }
 
     func session(key: Key, patientName: String, create: () -> ConsultationWorkflow) -> Entry {
-        if let existing = entries.first(where: { $0.key == key }) { return existing }
+        if let index = entries.firstIndex(where: { $0.key == key }) {
+            entries[index].openedAt = .now
+            return entries[index]
+        }
         let entry = Entry(id: UUID(), key: key, patientName: patientName, workflow: create())
         entries.append(entry)
         return entry

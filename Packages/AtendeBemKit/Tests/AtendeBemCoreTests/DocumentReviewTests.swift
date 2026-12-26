@@ -101,3 +101,98 @@ private func documentAPI(_ transport: any HTTPTransport) async throws -> APIClie
         #expect(model.document == nil); #expect(model.updatedAt == nil); #expect(!model.canSign)
     }
 }
+
+private let examContactJSON = #"{"id":"patient-fiction","nome":"Paciente fictício","email":"patient@example.invalid"}"#
+private func examContact() throws -> PrescriptionDeliveryReview {
+    PrescriptionDeliveryReview(try JSONDecoder().decode(Patient.self, from: Data(examContactJSON.utf8)))
+}
+
+@Test @MainActor func issuedExamDeliveryValidatesIdentityAndQueuesOnlyOnce() async throws {
+    let signed = try examJSON(signed: true)
+    let transport = DocumentTransport([
+        .init(method: "GET", body: "[\(signed)]"),
+        .init(method: "GET", body: signed),
+        .init(method: "GET", body: examContactJSON),
+        .init(method: "POST", body: #"{"status":"enfileirado","solicitacaoId":"document-fiction","canais":["email"]}"#, status: 202)
+    ])
+    let model = try await documentModel(documentAPI(transport))
+    await model.load()
+    let issued = try #require(model.document)
+    let contact = try examContact()
+    let different = ClinicalDocumentSnapshot(try JSONDecoder().decode(ExamRequest.self, from: Data(examJSON(title: "Outro pedido").utf8)))
+    #expect(!model.canSendExam(issued: different, contact: contact))
+    await model.sendExam(issued: issued, contact: contact, channels: ["whatsapp"])
+    #expect(await transport.count() == 1)
+    for _ in 0..<2 { await model.sendExam(issued: issued, contact: contact, channels: ["email"]) }
+    #expect(model.examDelivery == .succeeded)
+    let writes = await transport.writes()
+    #expect(writes.count == 1)
+    #expect(writes.first?.url?.path.hasSuffix("/exames/document-fiction/enviar") == true)
+}
+
+@Test @MainActor func issuedExamDeliveryDoesNotRepeatOnAmbiguousReceipt() async throws {
+    let signed = try examJSON(signed: true)
+    let transport = DocumentTransport([
+        .init(method: "GET", body: "[\(signed)]"),
+        .init(method: "GET", body: signed),
+        .init(method: "GET", body: examContactJSON),
+        .init(method: "POST", body: #"{"status":"enfileirado","solicitacaoId":"other","canais":["email"]}"#, status: 202),
+        .init(method: "GET", body: "[\(signed)]")
+    ])
+    let model = try await documentModel(documentAPI(transport))
+    await model.load()
+    let issued = try #require(model.document)
+    let contact = try examContact()
+    await model.sendExam(issued: issued, contact: contact, channels: ["email"])
+    await model.load()
+    #expect(model.examDelivery == .uncertain)
+    #expect(!model.canSendExam(issued: issued, contact: contact))
+    #expect(await transport.writes().count == 1)
+}
+
+@Test @MainActor func issuedExamRejectsChangedContactBeforeSending() async throws {
+    let signed = try examJSON(signed: true)
+    let transport = DocumentTransport([
+        .init(method: "GET", body: "[\(signed)]"),
+        .init(method: "GET", body: signed),
+        .init(method: "GET", body: examContactJSON.replacingOccurrences(of: "patient@", with: "different@"))
+    ])
+    let model = try await documentModel(documentAPI(transport))
+    await model.load()
+    let issued = try #require(model.document)
+    await model.sendExam(issued: issued, contact: try examContact(), channels: ["email"])
+    #expect(model.error != nil)
+    #expect(await transport.writes().isEmpty)
+}
+
+@Test @MainActor func unsignedPDFDoesNotCountAsDigitalSignatureOrEnableDelivery() async throws {
+    let unsigned = try examJSON(signed: true).replacingOccurrences(of: "ICP-Brasil", with: "sem-assinatura")
+    let transport = DocumentTransport([.init(method: "GET", body: "[\(unsigned)]")])
+    let model = try await documentModel(documentAPI(transport))
+    await model.load()
+    let issued = try #require(model.document)
+    let contact = try examContact()
+    #expect(model.outcome != .succeeded)
+    #expect(issued.signatureLabel.contains("sem assinatura digital"))
+    #expect(!model.canSendExam(issued: issued, contact: contact))
+}
+
+@MainActor @Test func dispatchDoesNotSignAgain() async throws {
+    let rows = #"[{"id":"rx","pacienteId":"patient-fiction","profissionalId":"author-fiction","tipo":"comum","itens":[],"status":"emitida","procedencia":"assinada_no_atendebem","assinatura":{"padrao":"ICP-Brasil","certificado":"qa","carimboTempo":"qa","validador":"qa","codigoVerificacao":"qa"},"assinada":true,"podeEnviar":true,"enviosCount":1}]"#
+    let identity = #"{"id":"patient-fiction","nome":"Exemplo","email":"qa@example.invalid"}"#
+    let read = DocumentTransport.Step(method:"GET",body:rows)
+    let patient = DocumentTransport.Step(method:"GET",body:identity)
+    let post = DocumentTransport.Step(method:"POST",body:#"{"status":"enfileirado","receitaId":"rx","canais":["email"],"enviosCount":2}"#,status:202)
+    let transport = DocumentTransport([read,patient,read,patient,post,read])
+    let api = try await documentAPI(transport)
+    let model = DocumentReview(api:api,context:await api.requestContextID(),kind:.prescription,documentID:"rx",patientID:"patient-fiction",user:try documentUser(role:"medico"))
+    await model.load()
+    let doc = try #require(model.document)
+    let contact = try #require(model.delivery)
+    await model.dispatchPrescription(doc,to:contact,channel:"email")
+    await model.dispatchPrescription(doc,to:contact,channel:"email")
+    let sent = await transport.writes()
+    #expect(sent.count == 1)
+    #expect(sent.first?.url?.path.hasSuffix("/receitas/rx/enviar") == true)
+    #expect(model.prescriptionDelivery == .succeeded)
+}

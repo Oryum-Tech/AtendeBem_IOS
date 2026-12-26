@@ -55,6 +55,13 @@ public struct RegistrationRequest: Encodable, Sendable, CustomStringConvertible,
     public var description: String { "RegistrationRequest(redacted)" }
     public var debugDescription: String { description }
 
+    public static func validEmail(_ email: String) -> Bool {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return address.range(of: #"^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$"#,
+                            options: [.regularExpression, .caseInsensitive]) != nil &&
+              !address.hasPrefix(".") && !address.contains("..") && !address.contains(".@")
+    }
+
     public init(clinicName: String, responsibleName: String, email: String, password: String,
                 profession: RegistrationProfession, professionalRegistration: String = "",
                 specialty: String = "", planID: String? = nil) throws {
@@ -63,9 +70,7 @@ public struct RegistrationRequest: Encodable, Sendable, CustomStringConvertible,
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard (2...120).contains(clinic.utf16.count) else { throw RegistrationError.invalidField(.clinicName) }
         guard (2...120).contains(name.utf16.count) else { throw RegistrationError.invalidField(.responsibleName) }
-        guard address.range(of: #"^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$"#,
-                            options: [.regularExpression, .caseInsensitive]) != nil,
-              !address.hasPrefix("."), !address.contains(".."), !address.contains(".@") else {
+        guard Self.validEmail(address) else {
             throw RegistrationError.invalidField(.email)
         }
         // Match server rules without trimming or otherwise changing a password.
@@ -152,12 +157,23 @@ public enum RegistrationSubmissionState: Sendable, Equatable {
 /// requests. Keep this client alive while the registration form is reachable.
 public actor RegistrationClient {
     private let baseURL: URL
+    private let environment: RuntimeEnvironment
+    private var sandboxGrant: SandboxAccessGrant?
     private let transport: any HTTPTransport
     public private(set) var state: RegistrationSubmissionState = .ready
 
-    public init(baseURL: URL = APIClient.productionURL, transport: any HTTPTransport = URLSessionTransport()) {
-        self.baseURL = baseURL
+    public init(transport: any HTTPTransport = URLSessionTransport(), environment: RuntimeEnvironment = .production,
+                sandboxGrant: SandboxAccessGrant? = nil) {
+        self.environment = environment
+        self.baseURL = environment.apiURL
+        self.sandboxGrant = sandboxGrant
         self.transport = transport
+    }
+
+    public func installSandboxGrant(_ grant: SandboxAccessGrant) throws {
+        guard environment == .sandbox else { throw APIError.invalidConfiguration }
+        _ = try grant.header()
+        sandboxGrant = grant
     }
 
     public func plans() async throws -> [RegistrationPlan] {
@@ -180,7 +196,10 @@ public actor RegistrationClient {
         case .completed: throw RegistrationError.alreadyCompleted
         case .outcomeUnknown: throw RegistrationError.outcomeUnknown
         }
-        let request = try APIClient.makeRequest(baseURL: baseURL, path: ["onboarding"], method: "POST", body: value)
+        var request = try APIClient.makeRequest(baseURL: baseURL, path: ["onboarding"], method: "POST", body: value)
+        for (key, value) in try environment.authenticationHeaders(path: ["onboarding"], method: "POST", grant: sandboxGrant) {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
         try Task.checkCancellation()
         state = .submitting
         do {

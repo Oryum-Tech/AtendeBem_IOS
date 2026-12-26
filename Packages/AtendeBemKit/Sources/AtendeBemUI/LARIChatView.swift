@@ -441,13 +441,21 @@ struct MessageComposer: View {
     let sending: Bool
     let enabled: Bool
     var prompt = "Mensagem"
+    @FocusState private var editingMessage: Bool
     var limit = 4_000
     let send: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 12) {
                 TextField(prompt, text: $text, axis: .vertical)
-                    .lineLimit(1...6).padding(10)
+                    .focused($editingMessage)
+                    .lineLimit(1...4).padding(10)
+                    #if os(iOS)
+                    .toolbar { ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Concluir") { editingMessage = false }
+                    } }
+                    #endif
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                     .disabled(sending)
                 Button(action: send) {

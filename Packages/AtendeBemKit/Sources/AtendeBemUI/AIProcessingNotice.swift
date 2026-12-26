@@ -33,7 +33,7 @@ struct AIProcessingNotice: View {
             NavigationLink { PrivacySupportView() } label: {
                 Label("Privacidade e canais de contato", systemImage: "hand.raised")
             }
-            Toggle(remembersConsent ? "Autorizar texto geral e lembrar neste aparelho" : "Autorizo o envio do texto para este processamento",
+            Toggle(remembersConsent ? "Autorizar texto geral e lembrar neste aparelho" :  (includesPatient ? "Autorizo o envio do texto e do identificador do paciente para esta solicitação" : "Autorizo o envio do texto para esta solicitação"),
                    isOn: permission)
                 .disabled(remembersConsent && (app.user?.id == nil || app.activeClinicID == nil))
                 .accessibilityIdentifier(remembersConsent ? "aiConsent.generalText" : "aiConsent.thisProcessing")

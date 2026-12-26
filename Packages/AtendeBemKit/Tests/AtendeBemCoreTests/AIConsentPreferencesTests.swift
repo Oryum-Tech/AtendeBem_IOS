@@ -92,3 +92,18 @@ import Testing
         #expect(!first.hasGeneralTextConsent(userID: "doctor-a", clinicID: "clinic-a"))
     }
 }
+
+@MainActor @Test func aiConsentNeverCrossesRuntimeEnvironmentsWithIdenticalIdentityIDs() {
+    let suite = "atendebem-test-runtime-consent-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let production = AIConsentPreferences(defaults: defaults, environment: .production)
+    let sandbox = AIConsentPreferences(defaults: defaults, environment: .sandbox)
+    production.setGeneralTextConsent(true, userID: "same-user", clinicID: "same-clinic")
+    #expect(production.hasGeneralTextConsent(userID: "same-user", clinicID: "same-clinic"))
+    #expect(!sandbox.hasGeneralTextConsent(userID: "same-user", clinicID: "same-clinic"))
+    sandbox.setGeneralTextConsent(true, userID: "same-user", clinicID: "same-clinic")
+    production.setGeneralTextConsent(false, userID: "same-user", clinicID: "same-clinic")
+    #expect(!production.hasGeneralTextConsent(userID: "same-user", clinicID: "same-clinic"))
+    #expect(sandbox.hasGeneralTextConsent(userID: "same-user", clinicID: "same-clinic"))
+}

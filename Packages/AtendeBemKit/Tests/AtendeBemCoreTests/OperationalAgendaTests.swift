@@ -69,6 +69,29 @@ private func operationAPI(_ transport: any HTTPTransport) async throws -> APICli
     #expect(AppointmentConfirmationState.canRequest(try operationAppointment(requested: "2026-10-02T21:00:00-03:00"), user: user, now: operationalNow))
     #expect(!AppointmentConfirmationState.canRequest(try operationAppointment(requested: "unknown"), user: user, now: operationalNow))
 }
+@Test func confirmationIntentUsesOnlyExplicitRecognizedChannel() throws {
+    for (channel, suffix) in [("whatsapp", " pelo WhatsApp"), ("portal", " pelo portal"), ("unknown", ""), ("", "")] {
+        var fields = try #require(JSONSerialization.jsonObject(with: operationAppointmentData(status: "confirmed", via: "paciente")) as? [String: Any])
+        fields["confirmadoCanal"] = channel
+        let appointment = try JSONDecoder().decode(Appointment.self, from: JSONSerialization.data(withJSONObject: fields))
+        let state = try #require(AppointmentConfirmationState.resolve(appointment))
+        #expect(state == .patient)
+        #expect(state.label(channel: appointment.confirmadoCanal) == "Paciente confirmou que vem" + suffix)
+        #expect(appointment.chegadaEm == nil)
+        #expect(appointment.status == "confirmed")
+    }
+    let legacy = try operationAppointment(status: "confirmed", via: "paciente")
+    #expect(legacy.confirmadoCanal == nil)
+    #expect(AppointmentConfirmationState.patient.label(channel: nil) == "Paciente confirmou que vem")
+}
+@Test func confirmationChannelNeverInventsOriginOrArrival() throws {
+    for state in [AppointmentConfirmationState.team, .unknownOrigin, .awaiting, .noConfirmation] {
+        #expect(state.label(channel: "whatsapp") == state.label)
+    }
+    for status in ["waiting", "in-progress", "completed", "cancelled", "no-show"] {
+        #expect(AppointmentConfirmationState.resolve(try operationAppointment(status: status, via: "paciente")) == nil)
+    }
+}
 @Test func queueScopeIsOwnForClinicalRolesUnlessAdministrativeRolePresent() throws {
     for role in User.careRoles {
         #expect(try OperationalAgendaPolicy.professionalID(user: operationUser([role]), selected: "colleague") == "professional-fiction")

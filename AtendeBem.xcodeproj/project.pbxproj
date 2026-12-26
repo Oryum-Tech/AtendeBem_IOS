@@ -300,7 +300,13 @@
 				"6A56C0B1ED9D4EE6A2AAF47E",
 				"949136E424595ABB1B7B3494",
 				"A73DB167329B45F0AC121CE1",
+				"A73DB167329B45F0AC121CF1",
+				"A73DB167329B45F0AC121DF1",
+				"A73DB167329B45F0AC121EF1",
+				"A73DB167329B45F0AC122AF1",
+				"A73DB167329B45F0AC122BF1",
 				"EE6063B603CD960BD24231AA",
+				"A1B2C3D4E5F60718293A4B5C",
 			);
 		};
 		6A56C0B1ED9D4EE6A2AAF47E = {
@@ -325,6 +331,16 @@
 		};
 		A73DB167329B45F0AC121CE1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/CollaborationTests.swift"; sourceTree = SOURCE_ROOT; };
 		A73DB167329B45F0AC121CE2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC121CE1; };
+		A73DB167329B45F0AC121CF1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/PatientCPFTests.swift"; sourceTree = SOURCE_ROOT; };
+		A73DB167329B45F0AC121CF2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC121CF1; };
+		A73DB167329B45F0AC121DF1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/AgendaRefreshPolicyTests.swift"; sourceTree = SOURCE_ROOT; };
+		A73DB167329B45F0AC121DF2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC121DF1; };
+		A73DB167329B45F0AC121EF1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/SncrStatusTests.swift"; sourceTree = SOURCE_ROOT; };
+		A73DB167329B45F0AC121EF2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC121EF1; };
+		A73DB167329B45F0AC122AF1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/AppleBillingTests.swift"; sourceTree = SOURCE_ROOT; };
+		A73DB167329B45F0AC122AF2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC122AF1; };
+		A73DB167329B45F0AC122BF1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Packages/AtendeBemKit/Tests/AtendeBemCoreTests/AccountDeletionTests.swift"; sourceTree = SOURCE_ROOT; };
+		A73DB167329B45F0AC122BF2 = { isa = PBXBuildFile; fileRef = A73DB167329B45F0AC122BF1; };
 		E3E6EE6C6A101FC0F60CBEB8 = {
 			"isa" = "PBXSourcesBuildPhase";
 			"buildActionMask" = "2147483647";
@@ -332,6 +348,11 @@
 				"FCC42B71CDD6C6D872F1001B",
 				"07B349E61E4B9ED7B3A1D624",
 				"A73DB167329B45F0AC121CE2",
+				"A73DB167329B45F0AC121CF2",
+				"A73DB167329B45F0AC121DF2",
+				"A73DB167329B45F0AC121EF2",
+				"A73DB167329B45F0AC122AF2",
+				"A73DB167329B45F0AC122BF2",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -423,11 +444,22 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "EE6063B603CD960BD24231AA";
 		};
+		A1B2C3D4E5F60718293A4B5C = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "UITests/StoreCaptureUITests.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		B2C3D4E5F60718293A4B5C6D = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "A1B2C3D4E5F60718293A4B5C";
+		};
 		FC9755D98408D490AE976F3D = {
 			"isa" = "PBXSourcesBuildPhase";
 			"buildActionMask" = "2147483647";
 			"files" = (
 				"668FCD252B81C1E83798ED30",
+				"B2C3D4E5F60718293A4B5C6D",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};

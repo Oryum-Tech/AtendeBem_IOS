@@ -61,7 +61,8 @@ struct LARIFinancialReportView: View {
                             Section("Resumo financeiro") {
                                 amount("Faturamento", summary.faturamento)
                                 amount("Recebido", summary.recebido)
-                                amount("A receber", summary.aReceber)
+                                amount("Previsto a receber", summary.aReceber)
+                                LabeledContent("Vencido", value: "Sem discriminação no resumo")
                                 LabeledContent("Percentual a receber", value: LARIFinancialReport.percentage(summary.inadimplencia))
                                 amount("Despesas", summary.despesas)
                                 amount("Ticket médio recebido", summary.ticketMedio)

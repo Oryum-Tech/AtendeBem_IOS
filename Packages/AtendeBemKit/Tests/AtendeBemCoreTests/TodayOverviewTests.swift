@@ -93,3 +93,23 @@ private func homeAppointment(_ id: String, at instant: String, status: String = 
     #expect(!result.hasMoreAppointments)
     #expect(!result.hasUnusableAppointments)
 }
+
+@Test func homePendingItemsAreBoundedChronologicalAndNeverRepeatFocus() throws {
+    let now = try #require(ClinicClock.parseInstant("2026-10-03T09:00:00-03:00"))
+    let values = try [13, 8, 11, 10, 14, 12].map {
+        try homeAppointment("id-\($0)", at: String(format: "2026-10-03T%02d:10:00-03:00", $0), status: "pending")
+    }
+    let overview = TodayOverview(appointments: values, loadedDay: "2026-10-03", now: now)
+    #expect(overview.nextAppointment?.id == "id-10")
+    #expect(overview.pendingAppointments.map(\.id) == ["id-11", "id-12", "id-13"])
+    let duplicates = TodayOverview(appointments: values + [values[2]], loadedDay: "2026-10-03", now: now)
+    #expect(!duplicates.pendingAppointments.contains { $0.id == "id-11" })
+    #expect(TodayOverview(appointments: values, loadedDay: "2026-10-02", now: now).pendingAppointments.isEmpty)
+}
+
+@Test func agendaPortugueseDatePreservesMondayAndClinicTimezone() throws {
+    let monday = try #require(ClinicClock.parseInstant("2026-12-22T02:59:59Z"))
+    let tuesday = try #require(ClinicClock.parseInstant("2026-12-22T03:00:00Z"))
+    #expect(AgendaDatePresentation.title(for: monday) == "Segunda-feira, 21 de dezembro de 2026")
+    #expect(AgendaDatePresentation.title(for: tuesday) == "Terça-feira, 22 de dezembro de 2026")
+}

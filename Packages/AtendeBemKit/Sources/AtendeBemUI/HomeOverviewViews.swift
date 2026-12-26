@@ -6,39 +6,31 @@ struct HomeContextHeader: View {
     let clinicName: String
     let date: Date
 
-    private var dateTitle: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "pt_BR")
-        formatter.timeZone = ClinicClock.timeZone
-        formatter.dateFormat = "EEEE, d 'de' MMMM"
-        return formatter.string(from: date)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            BrandLogoView().frame(width: 126, height: 28)
-            Text(dateTitle).font(.subheadline).foregroundStyle(.secondary)
-            Text(name ?? "Seu dia na clínica").font(.title2.weight(.semibold))
-            Label(clinicName, systemImage: "building.2")
-                .font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .combine)
+        var clock = Calendar(identifier: .gregorian)
+        clock.timeZone = ClinicClock.timeZone
+        let hour = clock.component(.hour, from: date)
+        let greeting = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite"
+        let first = name?.split(separator: " ").first.map { ", " + String($0) } ?? ""
+        return Text("\(greeting)\(first) · \(clinicName)")
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct HomeContinuationLabel: View {
-    let patientName: String
-    let status: String
+    let session: ConsultationSessionStore.Entry
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Label("Retomar consulta", systemImage: "doc.badge.clock")
-                .font(.subheadline.weight(.medium)).foregroundStyle(Brand.accent)
-            Text(patientName).font(.headline)
-            Text(status).font(.subheadline).foregroundStyle(.secondary)
+            Label("Retomar consulta de \(session.patientName)", systemImage: "doc.badge.clock")
+                .font(.headline).foregroundStyle(Brand.accent)
+            Text(session.status).font(.subheadline.weight(.medium))
+            Text("Última abertura em \(session.openedAt, format: .dateTime.day().month()), às \(ClinicClock.time(session.openedAt))")
+                .environment(\.timeZone, ClinicClock.timeZone)
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
@@ -47,32 +39,48 @@ struct HomeContinuationLabel: View {
 struct HomeAppointmentFocus: View {
     let appointment: Appointment
     let patientName: String?
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let date = appointment.startDate {
-                Label(ClinicClock.time(date), systemImage: "clock")
-                    .font(.title2.weight(.semibold)).monospacedDigit()
-            }
-            Text(patientName ?? "Nome indisponível").font(.headline)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { details }
-                VStack(alignment: .leading, spacing: 7) { details }
-            }
-            Text("Abrir agendamento").font(.subheadline.weight(.medium)).foregroundStyle(Brand.accent)
-        }
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
+        ClinicTicket(time: appointment.startDate.map { ClinicClock.time($0).replacingOccurrences(of: ":", with: "h") } ?? "—",
+                     name: patientName ?? "Nome indisponível", status: appointment.statusLabel,
+                     action: appointment.status == "pending" ? "Conferir pendência" : "Ver atendimento",
+                     detail: [appointment.canal == "teleconsulta" ? "Teleconsulta" : nil,
+                              appointment.duracaoMin > 0 ? "\(appointment.duracaoMin) min" : nil]
+                        .compactMap { $0 }.joined(separator: " · "))
     }
+}
 
-    @ViewBuilder private var details: some View {
-        Text(appointment.statusLabel).font(.subheadline.weight(.medium))
-        if appointment.duracaoMin > 0 {
-            Text("\(appointment.duracaoMin) minutos").font(.subheadline).foregroundStyle(.secondary)
-        }
-        if appointment.canal == "teleconsulta" {
-            Label("Teleconsulta", systemImage: "video").font(.subheadline).foregroundStyle(.secondary)
-        }
+struct ClinicTicket: View {
+    let time: String
+    let name: String
+    let status: String
+    let action: String
+    let detail: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) { schedule }
+                VStack(alignment: .leading) { schedule }
+            }
+            Text(name).font(.title.weight(.heavy)).tracking(-0.8).padding(.top, 16)
+            if !detail.isEmpty { Text(detail).font(.subheadline.weight(.medium)).foregroundStyle(Brand.mist).padding(.top,4) }
+            Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [5,4])).frame(height: 1)
+                .foregroundStyle(.white.opacity(0.25)).padding(.horizontal, -26)
+                .overlay {
+                    HStack {
+                        Circle().fill(Brand.background).frame(width: 24, height: 24)
+                        Spacer()
+                        Circle().fill(Brand.background).frame(width: 24, height: 24)
+                    }.padding(.horizontal, -38)
+                }.padding(.vertical, 22)
+            Text(action).font(.headline.bold()).multilineTextAlignment(.center).padding(.horizontal, 6).foregroundStyle(Brand.navy)
+                .frame(maxWidth: .infinity, minHeight: 56).background(.white, in: RoundedRectangle(cornerRadius: 18))
+        }.padding(26).frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(.white).background(Brand.navy, in: RoundedRectangle(cornerRadius: 28)).clipped()
+            .fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
+    }
+    @ViewBuilder private var schedule: some View {
+        Text(time).font(.system(size: 44, weight: .heavy)).fixedSize().tracking(-1.3).monospacedDigit()
+        Text(status).font(.subheadline.bold()).foregroundStyle(Brand.mist)
     }
 }
 
@@ -138,7 +146,7 @@ struct HomeActionGrid: View {
 
     private func title(for action: ClinicalShortcut) -> String {
         switch action {
-        case .prescription: "Preparar receita"
+        case .prescription: "Prescrever"
         case .exams: "Solicitar exames"
         case .consultation: "Abrir consulta"
         case .lari: "Pedir à LARI"

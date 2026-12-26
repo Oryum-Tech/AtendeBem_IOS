@@ -136,6 +136,7 @@ public struct AllergyInput: Encodable, Sendable {
 public enum WorkspacePolicy {
     public static func tabs(_ saved: [String], user: User) -> [String] {
         let allowed = ["today"] + (user.canReadAgenda ? ["agenda"] : []) + (user.canReadPatients ? ["patients"] : [])
+            + (user.canReadPatients && user.canPrescribe ? ["prescriptions"] : [])
         var tabs = saved.filter { allowed.contains($0) }.reduce(into: [String]()) { result, item in
             if !result.contains(item) { result.append(item) }
         }

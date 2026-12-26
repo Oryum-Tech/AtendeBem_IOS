@@ -24,18 +24,11 @@ import Testing
     #expect(try decoder.decode(CommunityConversation.Member.self, from: Data(member.utf8)).avatarMidiaId == "mid_fixture")
 }
 
-@Test func communityAvatarDownloadsUseOnlyTheAuthenticatedMediaRoute() async throws {
-    let tokens = TokenPair(accessToken: "fixture-access", refreshToken: "fixture-refresh", expiraEm: 900)
-    let transport = StubTransport { request in
-        #expect(request.httpMethod == "GET")
-        #expect(request.url?.scheme == "https" && request.url?.host == "api.atendebem.io")
-        #expect(request.url?.path == "/v1/comunidade/midias/mid_fixture")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-access")
-        #expect(request.value(forHTTPHeaderField: "Accept")?.contains("image/") == true)
-        return ("fixture-image-bytes", 200)
+@Test func suspendedSocialImagesDoNotTransmitCredentials() async throws {
+    for environment in RuntimeEnvironment.allCases {
+        let transport = StubTransport { _ in Issue.record("Suspended media must not reach the network"); return ("", 500) }
+        let api = APIClient(storage: MemoryStorage(), transport: transport, environment: environment)
+        await #expect(throws: APIError.featureUnavailable) { _ = try await api.communityImage(id: "mid_fixture") }
+        #expect(await transport.all().isEmpty)
     }
-    let api = APIClient(storage: MemoryStorage(StoredSession(tokens: tokens)), transport: transport)
-    _ = try await api.restoreSession()
-    _ = try await api.communityImage(id: try #require(CommunityAvatarReference.mediaID("mid_fixture")))
-    #expect(await transport.count("/v1/comunidade/midias/mid_fixture") == 1)
 }
