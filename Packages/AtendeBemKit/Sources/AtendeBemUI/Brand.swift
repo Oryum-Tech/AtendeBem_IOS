@@ -7,17 +7,17 @@ import AppKit
 #endif
 
 public enum Brand {
-    public static let primary = Color(red: 12/255, green: 122/255, blue: 99/255)
+    public static let primary = Color(red: 6/255, green: 118/255, blue: 71/255) // #067647 verde real
     public static let secondary = Color(red: 20/255, green: 71/255, blue: 110/255)
     static let navy = Color(red: 10/255, green: 44/255, blue: 71/255)
     static let mist = Color(red: 169/255, green: 201/255, blue: 218/255)
-    static let ink = adaptive(0x0A2A42, 0xEAF4F8)
-    static let muted = adaptive(0x4F6D86, 0x94B3C5)
-    static let line = adaptive(0xDBE7EF, 0x1A3A4F)
+    static let ink = adaptive(0x101828, 0xEAF4F8)
+    static let muted = adaptive(0x475467, 0x94B3C5)
+    static let line = adaptive(0xEAECF0, 0x1A3A4F)
     static let surface = adaptive(0xFFFFFF, 0x0B2233)
-    static let soft = adaptive(0xE2EDF4, 0x12344D)
-    public static let background = adaptive(0xF5F8FA, 0x05131E)
-    public static let accent = adaptive(0x14476E, 0x82C7F2)
+    static let soft = adaptive(0xE4F6EC, 0x12344D)
+    public static let background = adaptive(0xFBFCFD, 0x05131E)
+    public static let accent = adaptive(0x067647, 0x4ADE80)
 
     private static func adaptive(_ light: Int, _ dark: Int) -> Color {
         #if canImport(UIKit)

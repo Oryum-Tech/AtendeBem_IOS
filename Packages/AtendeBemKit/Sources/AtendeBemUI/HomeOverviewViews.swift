@@ -62,7 +62,7 @@ struct ClinicTicket: View {
                 VStack(alignment: .leading) { schedule }
             }
             Text(name).font(.title.weight(.heavy)).tracking(-0.8).padding(.top, 16)
-            if !detail.isEmpty { Text(detail).font(.subheadline.weight(.medium)).foregroundStyle(Brand.mist).padding(.top,4) }
+            if !detail.isEmpty { Text(detail).font(.subheadline.weight(.medium)).foregroundStyle(Brand.muted).padding(.top,4) }
             Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [5,4])).frame(height: 1)
                 .foregroundStyle(.white.opacity(0.25)).padding(.horizontal, -26)
                 .overlay {
@@ -72,15 +72,15 @@ struct ClinicTicket: View {
                         Circle().fill(Brand.background).frame(width: 24, height: 24)
                     }.padding(.horizontal, -38)
                 }.padding(.vertical, 22)
-            Text(action).font(.headline.bold()).multilineTextAlignment(.center).padding(.horizontal, 6).foregroundStyle(Brand.navy)
-                .frame(maxWidth: .infinity, minHeight: 56).background(.white, in: RoundedRectangle(cornerRadius: 18))
+            Text(action).font(.headline.bold()).multilineTextAlignment(.center).padding(.horizontal, 6).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 50).background(Color(red: 16/255, green: 24/255, blue: 40/255), in: Capsule())
         }.padding(26).frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(.white).background(Brand.navy, in: RoundedRectangle(cornerRadius: 28)).clipped()
+            .foregroundStyle(Brand.ink).background(Brand.soft, in: RoundedRectangle(cornerRadius: 24)).clipped()
             .fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
     }
     @ViewBuilder private var schedule: some View {
         Text(time).font(.system(size: 44, weight: .heavy)).fixedSize().tracking(-1.3).monospacedDigit()
-        Text(status).font(.subheadline.bold()).foregroundStyle(Brand.mist)
+        Text(status).font(.subheadline.bold()).foregroundStyle(Brand.accent)
     }
 }
 
