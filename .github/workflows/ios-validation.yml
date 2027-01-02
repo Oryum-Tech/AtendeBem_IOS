@@ -2,8 +2,7 @@ name: iOS validation
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
   repository_dispatch:
     types: [atendebem-upstream-changed]
@@ -17,6 +16,7 @@ concurrency:
 
 jobs:
   automation-tests:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,6 +28,7 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
   native-validation:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -48,3 +49,17 @@ jobs:
 # This workflow becomes active only after the iOS project is published as its
 # own repository. Dispatch validates this revision; it does not translate SwiftUI,
 # inspect a deployment, sign an archive, upload a binary, or modify the web app.
+
+  ci-ok:
+    name: ci-ok
+    needs: [automation-tests, native-validation]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir resultado
+        run: |
+          if [ "${{ needs.automation-tests.result }}" != "success" ] || [ "${{ needs.native-validation.result }}" != "success" ]; then
+            echo "automation=${{ needs.automation-tests.result }} native=${{ needs.native-validation.result }}"; exit 1
+          fi
+          echo "ci-ok"
